@@ -1,0 +1,197 @@
+{% extends "_layout.html" %}
+
+{% block title %}Collection · OpenSightCTI{% endblock %}
+
+{% block head %}
+    {% if busy %}<meta http-equiv="refresh" content="4">{% endif %}
+{% endblock %}
+
+{% macro status_pill(row) -%}
+    {%- set st = row.state.status -%}
+    {%- if row.running -%}<span class="pill CACHED">RUNNING</span>
+    {%- elif not row.configured -%}<span class="pill UNKNOWN">NOT CONFIGURED</span>
+    {%- elif not row.state.enabled -%}<span class="pill UNKNOWN">PAUSED</span>
+    {%- elif st == 'ok' -%}<span class="pill CLEAN">OK</span>
+    {%- elif st == 'error' -%}<span class="pill MALICIOUS">ERROR</span>
+    {%- elif st in ('interrupted', 'skipped') -%}<span class="pill SUSPICIOUS">{{ st | upper }}</span>
+    {%- else -%}<span class="pill UNKNOWN">NEVER RUN</span>
+    {%- endif -%}
+{%- endmacro %}
+
+{% macro collector_table(rows) %}
+    <div class="table-wrap">
+        <table>
+            <thead>
+                <tr><th>Collector</th><th>Status</th><th>Last run</th><th>Next due</th><th>New items</th><th>Actions</th></tr>
+            </thead>
+            <tbody>
+                {% for r in rows %}
+                <tr>
+                    <td style="max-width: 360px;">
+                        <div><strong>{{ r.c.label }}</strong> <span class="text-muted sync-value-mono">{{ r.c.name }}</span></div>
+                        <div class="collector-desc">{{ r.c.description }}</div>
+                        {% if r.state.message %}
+                            <div class="collector-msg {% if r.state.status == 'error' %}text-danger{% endif %}">{{ r.state.message }}</div>
+                        {% endif %}
+                    </td>
+                    <td>{{ status_pill(r) }}</td>
+                    <td class="sync-value-mono text-muted" title="{{ r.state.last_finished | utc }}">{{ r.state.last_finished | ago }}</td>
+                    <td class="sync-value-mono text-muted">
+                        {% if not r.state.enabled %}paused{% elif r.next_due %}{{ r.next_due | ago }}{% else %}now{% endif %}
+                        <div class="collector-desc">every {{ (r.c.interval_seconds / 3600) | round(1) | replace('.0', '') }} h</div>
+                    </td>
+                    <td class="sync-value-mono">{{ r.state.items_last_run or 0 }} <span class="text-muted">/ {{ r.state.items_total or 0 }} total</span></td>
+                    <td>
+                        <div class="row-actions">
+                            <form method="POST" action="/collectors/run">
+                                <input type="hidden" name="name" value="{{ r.c.name }}">
+                                <button type="submit" class="btn-secondary" {% if r.running or not r.configured %}disabled{% endif %}>Run now</button>
+                            </form>
+                            <form method="POST" action="/collectors/toggle">
+                                <input type="hidden" name="name" value="{{ r.c.name }}">
+                                <input type="hidden" name="enabled" value="{{ '0' if r.state.enabled else '1' }}">
+                                <button type="submit" class="btn-secondary">{{ 'Pause' if r.state.enabled else 'Resume' }}</button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+{% endmacro %}
+
+{% block content %}
+    {% if notice %}
+        <div class="notice-banner" role="status">{{ notice }}</div>
+    {% endif %}
+
+    <main class="workbench-card" style="margin-top: 0;">
+        <div class="workbench-header">
+            <div>
+                <div class="ioc-eyebrow">Background collection</div>
+                <div class="ioc-title" style="font-family: var(--font-sans);">Collectors &amp; Storage</div>
+                <div class="collector-desc" style="max-width: 640px;">
+                    Collectors catch up automatically a few seconds after the app starts, then run on their interval while it stays open.
+                    They run one at a time and resume from saved checkpoints, so time the PC is off is caught up on the next start.
+                </div>
+            </div>
+            <div class="header-actions">
+                <span class="pill {{ 'LIVE' if scheduler_running else 'UNKNOWN' }}"
+                      title="{{ 'Background scheduler is running' if scheduler_running else 'Scheduler starts when the app is launched with python app.py, or when you press Collect all now' }}">
+                    SCHEDULER {{ 'ON' if scheduler_running else 'OFF' }}
+                </span>
+                <form method="POST" action="/collectors/run">
+                    <input type="hidden" name="name" value="all">
+                    <button type="submit" class="btn-primary" style="height: 34px;" {% if busy %}disabled{% endif %}>
+                        {{ 'Collecting…' if busy else 'Collect all now' }}
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <section class="card-section" aria-label="Content collectors">
+            <div class="table-toolbar">
+                <h2 class="section-heading" style="margin: 0;">Content collectors</h2>
+                <a class="related-link" href="/sources">Manage feeds, channels &amp; accounts on Sources →</a>
+            </div>
+            {% if content_rows %}
+                {{ collector_table(content_rows) }}
+            {% else %}
+                <p class="query-hint" style="margin: 0;">
+                    No content collectors yet.
+                </p>
+            {% endif %}
+        </section>
+
+        <section class="card-section" aria-label="Blocklist feeds">
+            <h2 class="section-heading">Blocklist feeds</h2>
+            <p class="collector-desc" style="margin: -4px 0 10px;">
+                Downloaded in bulk and stored locally, so every lookup, pasted report and collected post is checked against them
+                instantly with no API calls.
+                Loaded now: {% for r in feed_rows %}{{ r.c.label }} <span class="sync-value-mono">{{ "{:,}".format(feed_counts.get(r.c.name, 0)) }}</span>{{ " · " if not loop.last }}{% endfor %}
+            </p>
+            {{ collector_table(feed_rows) }}
+        </section>
+
+        <section class="card-section" aria-label="Exploit intelligence">
+            <h2 class="section-heading">Exploit intelligence</h2>
+            <p class="collector-desc" style="margin: -4px 0 10px;">
+                Public-exploit datasets, downloaded daily, so every CVE in a lookup shows whether a working exploit exists
+                (<a class="related-link" href="/cve/CVE-2024-3400">example</a>).
+                CVEs covered: {% for r in exploit_rows %}{{ r.c.label }} <span class="sync-value-mono">{{ "{:,}".format(exploit_counts.get(r.c.name.replace('exploits_', ''), 0)) }}</span>{{ " · " if not loop.last }}{% endfor %}
+            </p>
+            {{ collector_table(exploit_rows) }}
+        </section>
+
+        <section class="card-section" aria-label="System jobs">
+            <h2 class="section-heading">System jobs</h2>
+            {{ collector_table(system_rows) }}
+        </section>
+
+        <div class="split-workspace">
+            <section class="pane-left" aria-label="Storage">
+                <h2 class="section-heading">Storage</h2>
+                <div class="risk-panel">
+                    <div class="risk-head">
+                        <div class="risk-score CLEAN" style="font-size: 1.5rem;">{{ storage.total_bytes | filesize }}</div>
+                        <div class="collector-desc" style="margin: 0;">
+                            Database on disk{% if storage.files | length > 1 %} (incl. write-ahead log){% endif %}.
+                            {% if storage.oldest_document %}<br>Oldest collected document: {{ storage.oldest_document | ago }}.{% endif %}
+                        </div>
+                    </div>
+                </div>
+                <div class="correlation-list">
+                    {% for t in storage.tables %}
+                        <div class="sync-row">
+                            <span class="sync-label">{{ t.label }}</span>
+                            <span class="sync-value-mono">
+                                {{ "{:,}".format(t.rows) }} rows{% if t.approx_bytes %} <span class="text-muted">· ~{{ t.approx_bytes | filesize }} text</span>{% endif %}
+                            </span>
+                        </div>
+                    {% endfor %}
+                </div>
+
+                <div class="signal-group">
+                    <div class="metric-label">Retention policy</div>
+                    <form method="POST" action="/collectors/settings" class="retention-form">
+                        <label for="retention_days" class="collector-desc" style="margin: 0;">Delete raw posts/articles older than</label>
+                        <input type="number" id="retention_days" name="retention_days" min="0" max="3650" value="{{ retention_days }}">
+                        <span class="collector-desc" style="margin: 0;">days</span>
+                        <button type="submit" class="btn-secondary">Save</button>
+                    </form>
+                    <div class="query-hint">0 = keep forever. Extracted indicators and sightings are always kept; only the raw text is removed.</div>
+                </div>
+            </section>
+
+            <section class="pane-right" aria-label="Recent runs">
+                <h2 class="section-heading">Recent runs</h2>
+                {% if runs %}
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr><th>When</th><th>Collector</th><th>Result</th><th>Items</th><th>Details</th></tr></thead>
+                            <tbody>
+                                {% for run in runs %}
+                                <tr>
+                                    <td class="sync-value-mono text-muted" style="white-space: nowrap;" title="{{ run.started | utc }}">{{ run.started | ago }}</td>
+                                    <td class="sync-value-mono">{{ run.name }}</td>
+                                    <td>
+                                        {% if run.status == 'ok' %}<span class="text-ok">ok</span>
+                                        {% elif run.status == 'error' %}<span class="text-danger">error</span>
+                                        {% else %}<span class="text-warn">{{ run.status }}</span>{% endif %}
+                                        {% if run.finished %}<span class="text-muted"> · {{ '%.1f' | format(run.finished - run.started) }}s</span>{% endif %}
+                                    </td>
+                                    <td class="sync-value-mono">{{ run.items }}</td>
+                                    <td class="collector-desc" style="margin: 0;">{{ run.message or '' }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <p class="query-hint" style="margin: 0;">No runs yet.</p>
+                {% endif %}
+            </section>
+        </div>
+    </main>
+{% endblock %}

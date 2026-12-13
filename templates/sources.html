@@ -1,0 +1,547 @@
+{% extends "_layout.html" %}
+
+{% block title %}Sources · OpenSightCTI{% endblock %}
+
+{% block head %}
+    {% if busy %}<meta http-equiv="refresh" content="5">{% endif %}
+{% endblock %}
+
+{% block content %}
+    {% if notice %}
+        <div class="notice-banner" role="status">{{ notice }}</div>
+    {% endif %}
+
+    <main class="workbench-card" style="margin-top: 0;">
+        <div class="workbench-header">
+            <div>
+                <div class="ioc-eyebrow">Managed sources</div>
+                <div class="ioc-title" style="font-family: var(--font-sans);">Sources</div>
+                <div class="collector-desc" style="max-width: 680px;">
+                    The blogs, channels and accounts the platform reads. New items are stored in the
+                    <a class="related-link" href="/library">Library</a>, and every indicator in them becomes a sighting
+                    that Quick Lookup and Bulk Extract can show. Problem sources are flagged here and are never removed automatically.
+                </div>
+            </div>
+            <div class="header-actions">
+                {% if rss_running %}
+                    <span class="pill CACHED">CHECKING FEEDS…</span>
+                {% elif flagged %}
+                    <span class="pill SUSPICIOUS" title="Feeds with a health flag">{{ flagged }} FLAGGED</span>
+                {% endif %}
+                <form method="POST" action="/collectors/run">
+                    <input type="hidden" name="name" value="rss">
+                    <button type="submit" class="btn-primary" style="height: 34px;" {% if busy %}disabled{% endif %}
+                            title="Check every enabled feed now, regardless of its schedule">
+                        {{ 'Checking…' if busy else 'Check all feeds now' }}
+                    </button>
+                </form>
+            </div>
+        </div>
+
+        <section class="card-section" aria-label="Add a feed">
+            <h2 class="section-heading">Add an RSS / Atom feed</h2>
+            <form method="POST" action="/sources/rss/add" class="source-add-form">
+                <input type="text" name="url" required placeholder="Feed URL, or just the blog's homepage (the feed is found automatically)" aria-label="Feed URL">
+                <input type="text" name="label" placeholder="Name (optional)" aria-label="Name" style="max-width: 200px;">
+                <input type="text" name="tags" placeholder="Tags, e.g. research, ransomware" aria-label="Tags" style="max-width: 240px;">
+                <label class="collector-desc check-label" title="If the feed only carries a summary, fetch the article page for the full text (needed for IOC tables)">
+                    <input type="checkbox" name="full_text" value="1" checked> fetch full articles
+                </label>
+                <button type="submit" class="btn-primary">Add feed</button>
+            </form>
+            <div class="query-hint">The URL is checked once right away (it must be a working, public feed). It is then checked on its own schedule while the app is open.</div>
+        </section>
+
+        <section class="card-section" aria-label="RSS feeds" id="rss">
+            <div class="table-toolbar">
+                <h2 class="section-heading" style="margin: 0;">RSS / blog feeds ({{ feeds | length }}{% if tag %} tagged “{{ tag }}” of {{ feed_total }}{% endif %})</h2>
+                <div class="tag-cloud" style="margin: 0;">
+                    <a class="tag {{ 'tag-info' if not tag else '' }}" href="/sources">all</a>
+                    {% for t in all_tags %}
+                        <a class="tag {{ 'tag-info' if t == tag else '' }}" href="/sources?tag={{ t | urlencode }}">{{ t }}</a>
+                    {% endfor %}
+                </div>
+            </div>
+            {% if rss_state.message %}
+                <div class="collector-desc" style="margin-bottom: 8px;">Last run {{ rss_state.last_finished | ago }}: {{ rss_state.message }}</div>
+            {% endif %}
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Feed</th><th>Health</th><th>Checked</th><th>Collected</th><th>Actions</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for f in feeds %}
+                        <tr class="{{ 'row-paused' if not f.enabled }}">
+                            <td style="max-width: 380px;">
+                                <div>
+                                    <strong>{{ f.label }}</strong>
+                                    <a class="text-muted sync-value-mono" href="/library?source={{ ('rss:' ~ f.slug) | urlencode }}" title="Show this feed's articles in the Library">rss:{{ f.slug }}</a>
+                                </div>
+                                <div class="collector-desc feed-url">{{ f.url }}</div>
+                                <form method="POST" action="/sources/rss/{{ f.id }}/tags" class="inline-tags-form">
+                                    <input type="text" name="tags" value="{{ f.tags }}" placeholder="add tags" aria-label="Tags for {{ f.label }}">
+                                    <button type="submit" class="btn-link">save</button>
+                                </form>
+                            </td>
+                            <td>
+                                {% if not f.enabled %}
+                                    <span class="pill UNKNOWN">PAUSED</span>
+                                {% elif f.flags %}
+                                    {% for fl in f.flags %}
+                                        <div><span class="tag {{ 'tag-danger' if fl.level == 'danger' else 'tag-warn' }}" title="{{ fl.title }}">{{ fl.text }}</span></div>
+                                    {% endfor %}
+                                {% elif f.last_success %}
+                                    <span class="pill CLEAN">OK</span>
+                                {% else %}
+                                    <span class="pill UNKNOWN">NOT CHECKED YET</span>
+                                {% endif %}
+                                {% if f.last_error and f.consecutive_errors %}
+                                    <div class="collector-msg text-danger" style="max-width: 220px;">{{ f.last_error }}</div>
+                                {% endif %}
+                            </td>
+                            <td class="sync-value-mono text-muted" style="white-space: nowrap;">
+                                <span title="{{ f.last_checked | utc }}">{{ f.last_checked | ago }}</span>
+                                <div class="collector-desc">every {{ f.interval_hours | round(1) | replace('.0', '') }} h{% if f.due_now and f.enabled %} · queued{% endif %}</div>
+                                <div class="collector-desc" title="When a new article last appeared">newest: {{ f.last_new_at | ago }}</div>
+                            </td>
+                            <td class="sync-value-mono" style="white-space: nowrap;">
+                                {{ f.items_total }} <span class="text-muted">articles</span>
+                                <div>{{ f.iocs_total }} <span class="text-muted">indicators</span></div>
+                                <div class="collector-desc">{{ 'full articles' if f.full_text else 'feed text only' }}</div>
+                            </td>
+                            <td>
+                                <div class="row-actions">
+                                    <form method="POST" action="/sources/rss/{{ f.id }}/check">
+                                        <button type="submit" class="btn-secondary" {% if not f.enabled %}disabled{% endif %}>Check now</button>
+                                    </form>
+                                    <form method="POST" action="/sources/rss/{{ f.id }}/toggle">
+                                        <input type="hidden" name="enabled" value="{{ '0' if f.enabled else '1' }}">
+                                        <button type="submit" class="btn-secondary">{{ 'Pause' if f.enabled else 'Resume' }}</button>
+                                    </form>
+                                    <form method="POST" action="/sources/rss/{{ f.id }}/fulltext">
+                                        <input type="hidden" name="full_text" value="{{ '0' if f.full_text else '1' }}">
+                                        <button type="submit" class="btn-secondary" title="Fetch the article page when the feed only has a summary">
+                                            Full text: {{ 'on' if f.full_text else 'off' }}
+                                        </button>
+                                    </form>
+                                    <form method="POST" action="/sources/rss/{{ f.id }}/delete"
+                                          onsubmit='return confirm({{ ("Remove " ~ f.label ~ " from the feed list? Articles already collected stay in the Library.") | tojson }});'>
+                                        <button type="submit" class="btn-secondary btn-danger-subtle">Remove</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="5" class="query-hint">No feeds{% if tag %} with this tag{% endif %}.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="query-hint">
+                Flags: <strong>failing</strong> = the last 3 checks failed (moved, blocked or down; failing feeds are retried less often).
+                <strong>quiet</strong> = it works but nothing new for 120+ days. Neither is removed automatically: pause or remove it yourself.
+            </div>
+        </section>
+
+        <section class="card-section" aria-label="GitHub IOC repositories" id="github">
+            <div class="table-toolbar">
+                <h2 class="section-heading" style="margin: 0;">GitHub IOC repositories ({{ repos | length }}{% if tag %} tagged “{{ tag }}” of {{ repo_total }}{% endif %})</h2>
+                <div class="row-actions" style="align-items: center;">
+                    <span class="collector-desc" style="margin: 0;"
+                          title="GitHub API calls left this hour. Downloading files does not use API calls.">
+                        API: {{ gh_rate.remaining }}/{{ gh_rate.limit }} left this hour{% if not gh_rate.token %} · keyless{% endif %}
+                    </span>
+                    <form method="POST" action="/collectors/run">
+                        <input type="hidden" name="name" value="github_repos">
+                        <button type="submit" class="btn-secondary" {% if busy %}disabled{% endif %}>{{ 'Checking…' if gh_running else 'Check all repos now' }}</button>
+                    </form>
+                </div>
+            </div>
+            <form method="POST" action="/sources/github/add" class="source-add-form" style="margin-bottom: 6px;">
+                <input type="text" name="repo" required placeholder="owner/repo or https://github.com/owner/repo (a /tree/main/folder link watches just that folder)" aria-label="Repository">
+                <input type="text" name="path_filter" placeholder="Folder (optional)" aria-label="Folder" style="max-width: 150px;">
+                <input type="text" name="label" placeholder="Name (optional)" aria-label="Name" style="max-width: 170px;">
+                <input type="text" name="tags" placeholder="Tags" aria-label="Tags" style="max-width: 160px;">
+                <button type="submit" class="btn-primary">Watch repo</button>
+            </form>
+            <div class="query-hint" style="margin-bottom: 10px;">
+                Each check costs 1 API call when nothing changed and 2–3 when something did; file downloads are free.
+                {% if not gh_rate.token %}Keyless GitHub allows 60 calls an hour, which covers about 15 repositories comfortably; add <span class="sync-value-mono">GITHUB_TOKEN</span> to .env for 5,000.{% endif %}
+                {% if gh_state.message %}<br>Last run {{ gh_state.last_finished | ago }}: {{ gh_state.message }}{% endif %}
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Repository</th><th>Health</th><th>Checked</th><th>Collected</th><th>Actions</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for r in repos %}
+                        <tr class="{{ 'row-paused' if not r.enabled }}">
+                            <td style="max-width: 380px;">
+                                <div>
+                                    <strong>{{ r.label }}</strong>
+                                    <a class="text-muted sync-value-mono" href="/library?source={{ ('github:' ~ r.repo) | urlencode }}" title="Show this repository's files in the Library">files</a>
+                                </div>
+                                <div class="collector-desc feed-url">
+                                    <a class="related-link" href="https://github.com/{{ r.repo }}{% if r.path_filter %}/tree/HEAD/{{ r.path_filter }}{% endif %}" target="_blank" rel="noopener noreferrer">github.com/{{ r.repo }}{% if r.path_filter %}/{{ r.path_filter }}{% endif %} ↗</a>
+                                </div>
+                                <form method="POST" action="/sources/github/{{ r.id }}/tags" class="inline-tags-form">
+                                    <input type="text" name="tags" value="{{ r.tags }}" placeholder="add tags" aria-label="Tags for {{ r.label }}">
+                                    <button type="submit" class="btn-link">save</button>
+                                </form>
+                            </td>
+                            <td>
+                                {% if not r.enabled %}
+                                    <span class="pill UNKNOWN">PAUSED</span>
+                                {% elif r.flags %}
+                                    {% for fl in r.flags %}
+                                        <div><span class="tag {{ 'tag-danger' if fl.level == 'danger' else 'tag-warn' }}" title="{{ fl.title }}">{{ fl.text | replace('article', 'commit') }}</span></div>
+                                    {% endfor %}
+                                {% elif r.last_success %}
+                                    <span class="pill CLEAN">OK</span>
+                                {% else %}
+                                    <span class="pill UNKNOWN">NOT CHECKED YET</span>
+                                {% endif %}
+                                {% if r.last_error and r.consecutive_errors %}
+                                    <div class="collector-msg text-danger" style="max-width: 220px;">{{ r.last_error }}</div>
+                                {% endif %}
+                            </td>
+                            <td class="sync-value-mono text-muted" style="white-space: nowrap;">
+                                <span title="{{ r.last_checked | utc }}">{{ r.last_checked | ago }}</span>
+                                <div class="collector-desc">every {{ r.interval_hours | round(1) | replace('.0', '') }} h{% if r.due_now and r.enabled %} · queued{% endif %}</div>
+                                <div class="collector-desc" title="Date of the newest commit processed">last commit: {{ (r.last_commit_at or '—')[:10] }}</div>
+                            </td>
+                            <td class="sync-value-mono" style="white-space: nowrap;">
+                                {{ r.files_total }} <span class="text-muted">files</span>
+                                <div>{{ r.iocs_total }} <span class="text-muted">indicators</span></div>
+                            </td>
+                            <td>
+                                <div class="row-actions">
+                                    <form method="POST" action="/sources/github/{{ r.id }}/check">
+                                        <button type="submit" class="btn-secondary" {% if not r.enabled %}disabled{% endif %}>Check now</button>
+                                    </form>
+                                    <form method="POST" action="/sources/github/{{ r.id }}/toggle">
+                                        <input type="hidden" name="enabled" value="{{ '0' if r.enabled else '1' }}">
+                                        <button type="submit" class="btn-secondary">{{ 'Pause' if r.enabled else 'Resume' }}</button>
+                                    </form>
+                                    <form method="POST" action="/sources/github/{{ r.id }}/delete"
+                                          onsubmit='return confirm({{ ("Stop watching " ~ r.repo ~ "? Files already collected stay in the Library.") | tojson }});'>
+                                        <button type="submit" class="btn-secondary btn-danger-subtle">Remove</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="5" class="query-hint">No repositories{% if tag %} with this tag{% endif %}.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="card-section" aria-label="Telegram channels" id="telegram">
+            <div class="table-toolbar">
+                <h2 class="section-heading" style="margin: 0;">Telegram channels ({{ channels | length }}{% if tag %} tagged “{{ tag }}” of {{ channel_total }}{% endif %})</h2>
+                <form method="POST" action="/sources/telegram/check-all">
+                    <button type="submit" class="btn-secondary" {% if busy %}disabled{% endif %}
+                            title="Check every channel's preview now and re-sync the deepdarkCTI list">
+                        {{ 'Checking…' if tg_running else 'Check sources now' }}
+                    </button>
+                </form>
+            </div>
+            <form method="POST" action="/sources/telegram/add" class="source-add-form" style="margin-bottom: 6px;">
+                <input type="text" name="channel" required placeholder="@channel or https://t.me/channel (public channels only)" aria-label="Channel">
+                <select name="role" class="library-select" aria-label="What its indicators are" style="max-width: 230px;">
+                    {% for key, (label, desc) in tg_roles.items() %}<option value="{{ key }}" title="{{ desc }}">Indicators are: {{ label | lower }}</option>{% endfor %}
+                </select>
+                <input type="text" name="tags" placeholder="Tags, e.g. case-acme, ddos" aria-label="Tags" style="max-width: 200px;">
+                <button type="submit" class="btn-primary">Add channel</button>
+            </form>
+            <div class="query-hint" style="margin-bottom: 10px;">
+                Read through the public web preview (t.me/s/): no account, phone number or API key, read-only, text only.
+                A new channel gets its last 30 days of history. Use tags to group channels per case, and Pause when a case ends.
+                <strong>Victims / targets</strong> (hacktivist, DDoS, leak and ransomware channels): the domains and IPs they post that read like attack claims are recorded as
+                <em>claimed targets</em> with 0 risk points; their own forums, shops and ads are recorded as neutral mentions.
+                {% if tg_state.message %}<br>Last run {{ tg_state.last_finished | ago }}: {{ tg_state.message }}{% endif %}
+                {% if directory_size %}<br>deepdarkCTI list: {{ "{:,}".format(directory_size) }} channels, synced {{ tg_dir_state.last_finished | ago }}.{% endif %}
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Channel</th><th>Indicators are</th><th>Health</th><th>Last post</th><th>Collected</th><th>Actions</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for c in channels %}
+                        <tr class="{{ 'row-paused' if not c.enabled }}">
+                            <td style="max-width: 320px;">
+                                <div>
+                                    <strong>{{ c.title or ('@' ~ c.username) }}</strong>
+                                    <a class="related-link sync-value-mono" href="https://t.me/s/{{ c.username }}" target="_blank" rel="noopener noreferrer">@{{ c.username }} ↗</a>
+                                </div>
+                                <div class="collector-desc">
+                                    {% if c.subscribers %}{{ c.subscribers }} subscribers · {% endif %}
+                                    <a class="text-muted" href="/library?source={{ ('telegram:' ~ c.username | lower) | urlencode }}">posts in Library</a>
+                                    {% if c.listing %} · deepdarkCTI: {{ c.listing.status }}{% if c.listing.type %} ({{ c.listing.type }}){% endif %}{% endif %}
+                                </div>
+                                <form method="POST" action="/sources/telegram/{{ c.id }}/tags" class="inline-tags-form">
+                                    <input type="text" name="tags" value="{{ c.tags }}" placeholder="add tags" aria-label="Tags for @{{ c.username }}">
+                                    <button type="submit" class="btn-link">save</button>
+                                </form>
+                            </td>
+                            <td>
+                                <form method="POST" action="/sources/telegram/{{ c.id }}/role">
+                                    <select name="role" class="library-select" style="height: 28px; font-size: 0.75rem;" onchange="this.form.submit()" aria-label="What @{{ c.username }}'s indicators are">
+                                        {% for key, (label, desc) in tg_roles.items() %}<option value="{{ key }}" title="{{ desc }}" {% if key == c.role %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                                    </select>
+                                </form>
+                            </td>
+                            <td>
+                                {% if not c.enabled %}
+                                    <span class="pill UNKNOWN">PAUSED</span>
+                                {% elif c.flags %}
+                                    {% for fl in c.flags %}
+                                        <div><span class="tag {{ 'tag-danger' if fl.level == 'danger' else 'tag-warn' }}" title="{{ fl.title }}">{{ fl.text }}</span></div>
+                                    {% endfor %}
+                                {% elif c.last_success %}
+                                    <span class="pill CLEAN">OK</span>
+                                {% else %}
+                                    <span class="pill UNKNOWN">NOT CHECKED YET</span>
+                                {% endif %}
+                                {% if c.last_error and c.consecutive_errors %}
+                                    <div class="collector-msg text-danger" style="max-width: 200px;">{{ c.last_error }}</div>
+                                {% endif %}
+                            </td>
+                            <td class="sync-value-mono text-muted" style="white-space: nowrap;">
+                                {{ (c.last_post_at or '—')[:10] }}
+                                <div class="collector-desc">checked <span title="{{ c.last_checked | utc }}">{{ c.last_checked | ago }}</span>{% if c.due_now and c.enabled %} · queued{% endif %}</div>
+                            </td>
+                            <td class="sync-value-mono" style="white-space: nowrap;">
+                                {{ c.posts_total }} <span class="text-muted">posts</span>
+                                <div>{{ c.iocs_total }} <span class="text-muted">indicators</span></div>
+                            </td>
+                            <td>
+                                <div class="row-actions">
+                                    <form method="POST" action="/sources/telegram/{{ c.id }}/check">
+                                        <button type="submit" class="btn-secondary" {% if not c.enabled %}disabled{% endif %}>Check now</button>
+                                    </form>
+                                    <form method="POST" action="/sources/telegram/{{ c.id }}/toggle">
+                                        <input type="hidden" name="enabled" value="{{ '0' if c.enabled else '1' }}">
+                                        <button type="submit" class="btn-secondary">{{ 'Pause' if c.enabled else 'Resume' }}</button>
+                                    </form>
+                                    <form method="POST" action="/sources/telegram/{{ c.id }}/delete"
+                                          onsubmit='return confirm({{ ("Remove @" ~ c.username ~ "? Posts already collected stay in the Library.") | tojson }});'>
+                                        <button type="submit" class="btn-secondary btn-danger-subtle">Remove</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="6" class="query-hint">No channels{% if tag %} with this tag{% endif %}.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="signal-group" id="suggestions">
+                <div class="metric-label">Suggested channels ({{ suggestion_total }})</div>
+                <div class="query-hint" style="margin: 4px 0 8px;">
+                    Channels that your channels forward from or link to, and that collected articles mention. Ranked by how often they come up. Nothing is added unless you click Add.
+                </div>
+                {% if suggestions %}
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr><th>Channel</th><th>Seen</th><th>Referenced by</th><th>deepdarkCTI</th><th></th></tr></thead>
+                            <tbody>
+                                {% for sg in suggestions %}
+                                <tr>
+                                    <td>
+                                        <a class="related-link sync-value-mono" href="https://t.me/s/{{ sg.username }}" target="_blank" rel="noopener noreferrer">@{{ sg.username }} ↗</a>
+                                        {% if sg.title %}<div class="collector-desc">{{ sg.title }}</div>{% endif %}
+                                    </td>
+                                    <td class="sync-value-mono">{{ sg.hits }}×</td>
+                                    <td class="collector-desc" style="margin: 0;">{{ sg.seen_in_list | join(', ') }}</td>
+                                    <td class="collector-desc" style="margin: 0;">
+                                        {% if sg.listing %}<span class="tag {{ 'tag-info' if sg.listing.status == 'ONLINE' else 'tag-warn' }}">{{ sg.listing.status }}</span> {{ sg.listing.name }}{% if sg.listing.type %} · {{ sg.listing.type }}{% endif %}{% else %}not listed{% endif %}
+                                    </td>
+                                    <td>
+                                        <div class="row-actions">
+                                            <form method="POST" action="/sources/telegram/suggestion">
+                                                <input type="hidden" name="username" value="{{ sg.username }}">
+                                                <input type="hidden" name="action" value="add">
+                                                <input type="hidden" name="role" value="targets">
+                                                <button type="submit" class="btn-secondary" title="Add as a victims/targets channel (change it afterwards if needed)">Add</button>
+                                            </form>
+                                            <form method="POST" action="/sources/telegram/suggestion">
+                                                <input type="hidden" name="username" value="{{ sg.username }}">
+                                                <input type="hidden" name="action" value="dismiss">
+                                                <button type="submit" class="btn-secondary btn-danger-subtle">Dismiss</button>
+                                            </form>
+                                        </div>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <p class="query-hint" style="margin: 0;">No suggestions yet. They appear as channels are collected.</p>
+                {% endif %}
+            </div>
+        </section>
+
+        <section class="card-section" aria-label="Bluesky accounts and searches" id="bluesky">
+            <div class="table-toolbar">
+                <h2 class="section-heading" style="margin: 0;">Bluesky accounts &amp; searches ({{ bsky | length }}{% if tag %} tagged “{{ tag }}” of {{ bsky_total }}{% endif %})</h2>
+                <form method="POST" action="/sources/bluesky/check-all">
+                    <button type="submit" class="btn-secondary" {% if busy %}disabled{% endif %} title="Check every account and search now">
+                        {{ 'Checking…' if bsky_running else 'Check sources now' }}
+                    </button>
+                </form>
+            </div>
+            <form method="POST" action="/sources/bluesky/add" class="source-add-form" style="margin-bottom: 6px;">
+                <select name="kind" class="library-select" aria-label="Account or search" style="max-width: 150px;">
+                    <option value="account">Follow account</option>
+                    <option value="search">Save search</option>
+                </select>
+                <input type="text" name="value" required placeholder="@handle, bsky.app profile link, or search words (e.g. #infostealer)" aria-label="Handle or search">
+                <select name="role" class="library-select" aria-label="What its indicators are" style="max-width: 230px;">
+                    {% for key, (label, desc) in bsky_roles.items() %}<option value="{{ key }}" title="{{ desc }}">Indicators are: {{ label | lower }}</option>{% endfor %}
+                </select>
+                <input type="text" name="tags" placeholder="Tags" aria-label="Tags" style="max-width: 160px;">
+                <button type="submit" class="btn-primary">Add</button>
+            </form>
+            <div class="query-hint" style="margin-bottom: 10px;">
+                <strong>Accounts</strong> are read keyless from Bluesky's public API; every post is kept (last 30 days on first check).
+                <strong>Searches</strong> need a free app password in <code>.env</code> (BLUESKY_HANDLE, BLUESKY_APP_PASSWORD):
+                {% if bsky_login %}<span class="tag tag-info">configured</span>{% else %}<span class="tag tag-warn">not set</span>{% endif %}.
+                Only search hits carrying a real indicator (defanged, hash or IP) are kept, so hashtag chatter stays out.
+                {% if bsky_state.message %}<br>Last run {{ bsky_state.last_finished | ago }}: {{ bsky_state.message }}{% endif %}
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr><th>Account / search</th><th>Indicators are</th><th>Health</th><th>Newest post</th><th>Collected</th><th>Actions</th></tr>
+                    </thead>
+                    <tbody>
+                        {% for s in bsky %}
+                        <tr class="{{ 'row-paused' if not s.enabled }}">
+                            <td style="max-width: 320px;">
+                                <div>
+                                    {% if s.kind == 'account' %}
+                                        <strong>{{ s.label or ('@' ~ s.value) }}</strong>
+                                        <a class="related-link sync-value-mono" href="https://bsky.app/profile/{{ s.value }}" target="_blank" rel="noopener noreferrer">@{{ s.value }} ↗</a>
+                                    {% else %}
+                                        <span class="tag tag-info">search</span> <strong class="sync-value-mono">{{ s.value }}</strong>
+                                        <a class="related-link" href="https://bsky.app/search?q={{ s.value | urlencode }}" target="_blank" rel="noopener noreferrer">↗</a>
+                                    {% endif %}
+                                </div>
+                                <div class="collector-desc">
+                                    {% if s.kind == 'account' %}<a class="text-muted" href="/library?source={{ ('bluesky:' ~ s.value | lower) | urlencode }}">posts in Library</a>
+                                    {% else %}every {{ s.interval_hours }} h · results are filed under each author in the Library{% endif %}
+                                </div>
+                                <form method="POST" action="/sources/bluesky/{{ s.id }}/tags" class="inline-tags-form">
+                                    <input type="text" name="tags" value="{{ s.tags or '' }}" placeholder="add tags" aria-label="Tags for {{ s.value }}">
+                                    <button type="submit" class="btn-link">save</button>
+                                </form>
+                            </td>
+                            <td>
+                                <form method="POST" action="/sources/bluesky/{{ s.id }}/role">
+                                    <select name="role" class="library-select" style="height: 28px; font-size: 0.75rem;" onchange="this.form.submit()" aria-label="What {{ s.value }}'s indicators are">
+                                        {% for key, (label, desc) in bsky_roles.items() %}<option value="{{ key }}" title="{{ desc }}" {% if key == s.role %}selected{% endif %}>{{ label }}</option>{% endfor %}
+                                    </select>
+                                </form>
+                            </td>
+                            <td>
+                                {% if not s.enabled %}
+                                    <span class="pill UNKNOWN">PAUSED</span>
+                                {% elif s.flags %}
+                                    {% for fl in s.flags %}
+                                        <div><span class="tag {{ 'tag-danger' if fl.level == 'danger' else 'tag-warn' }}" title="{{ fl.title }}">{{ fl.text }}</span></div>
+                                    {% endfor %}
+                                {% elif s.last_success %}
+                                    <span class="pill CLEAN">OK</span>
+                                {% else %}
+                                    <span class="pill UNKNOWN">NOT CHECKED YET</span>
+                                {% endif %}
+                                {% if s.last_error and (s.consecutive_errors or s.status == 'needs_login') %}
+                                    <div class="collector-msg text-danger" style="max-width: 200px;">{{ s.last_error }}</div>
+                                {% endif %}
+                            </td>
+                            <td class="sync-value-mono text-muted" style="white-space: nowrap;">
+                                {{ (s.last_seen_at or '—')[:10] }}
+                                <div class="collector-desc">checked <span title="{{ s.last_checked | utc }}">{{ s.last_checked | ago }}</span>{% if s.due_now and s.enabled %} · queued{% endif %}</div>
+                            </td>
+                            <td class="sync-value-mono" style="white-space: nowrap;">
+                                {{ s.posts_total }} <span class="text-muted">posts</span>
+                                <div>{{ s.iocs_total }} <span class="text-muted">indicators</span></div>
+                            </td>
+                            <td>
+                                <div class="row-actions">
+                                    <form method="POST" action="/sources/bluesky/{{ s.id }}/check">
+                                        <button type="submit" class="btn-secondary" {% if not s.enabled %}disabled{% endif %}>Check now</button>
+                                    </form>
+                                    <form method="POST" action="/sources/bluesky/{{ s.id }}/toggle">
+                                        <input type="hidden" name="enabled" value="{{ '0' if s.enabled else '1' }}">
+                                        <button type="submit" class="btn-secondary">{{ 'Pause' if s.enabled else 'Resume' }}</button>
+                                    </form>
+                                    <form method="POST" action="/sources/bluesky/{{ s.id }}/delete"
+                                          onsubmit='return confirm({{ ("Remove " ~ s.value ~ "? Posts already collected stay in the Library.") | tojson }});'>
+                                        <button type="submit" class="btn-secondary btn-danger-subtle">Remove</button>
+                                    </form>
+                                </div>
+                            </td>
+                        </tr>
+                        {% else %}
+                        <tr><td colspan="6" class="query-hint">No Bluesky sources{% if tag %} with this tag{% endif %}.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            <div class="signal-group">
+                <div class="metric-label">Suggested accounts ({{ bsky_suggestions | length }})</div>
+                <div class="query-hint" style="margin: 4px 0 8px;">
+                    People whose posts your saved searches kept because they carried real indicators, ranked by how many. Nothing is followed unless you click Follow.
+                </div>
+                {% if bsky_suggestions %}
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr><th>Account</th><th>Posts kept</th><th>Indicators</th><th>Latest</th><th></th></tr></thead>
+                            <tbody>
+                                {% for sg in bsky_suggestions %}
+                                <tr>
+                                    <td>
+                                        <a class="related-link sync-value-mono" href="https://bsky.app/profile/{{ sg.handle }}" target="_blank" rel="noopener noreferrer">@{{ sg.handle }} ↗</a>
+                                        {% if sg.author and sg.author != sg.handle %}<div class="collector-desc">{{ sg.author }}</div>{% endif %}
+                                        <div class="collector-desc"><a class="text-muted" href="/library?source={{ ('bluesky:' ~ sg.handle) | urlencode }}">their posts in Library</a></div>
+                                    </td>
+                                    <td class="sync-value-mono">{{ sg.posts }}</td>
+                                    <td class="sync-value-mono">{{ sg.iocs }}</td>
+                                    <td class="sync-value-mono text-muted">{{ (sg.latest or '—')[:10] }}</td>
+                                    <td>
+                                        <div class="row-actions">
+                                            <form method="POST" action="/sources/bluesky/suggestion">
+                                                <input type="hidden" name="handle" value="{{ sg.handle }}">
+                                                <input type="hidden" name="action" value="add">
+                                                <button type="submit" class="btn-secondary">Follow</button>
+                                            </form>
+                                            <form method="POST" action="/sources/bluesky/suggestion">
+                                                <input type="hidden" name="handle" value="{{ sg.handle }}">
+                                                <input type="hidden" name="action" value="dismiss">
+                                                <button type="submit" class="btn-secondary btn-danger-subtle">Dismiss</button>
+                                            </form>
+                                        </div>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <p class="query-hint" style="margin: 0;">No suggestions yet. They appear once saved searches have run.</p>
+                {% endif %}
+            </div>
+        </section>
+    </main>
+{% endblock %}

@@ -1,0 +1,1 @@
+"""OpenSightCTI core package."""

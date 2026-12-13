@@ -1,0 +1,48 @@
+{% extends "_layout.html" %}
+
+{% block title %}{{ doc.title or 'Article' }} · Library{% endblock %}
+
+{% block content %}
+    <main class="workbench-card" style="margin-top: 0;">
+        <div class="workbench-header">
+            <div style="min-width: 0;">
+                <div class="ioc-eyebrow">
+                    <a class="related-link" href="/library">Library</a> ·
+                    <a class="related-link" href="/library?source={{ doc.source | urlencode }}">{{ source_label }}</a>
+                    · {{ (doc.published_at or '')[:10] or (doc.fetched_at | utc) }}
+                    {% if doc.author %}· {{ doc.author }}{% endif %}
+                </div>
+                <div class="ioc-title doc-page-title">{{ doc.title or '(untitled)' }}</div>
+                <div class="collector-desc">
+                    Collected {{ doc.fetched_at | ago }}
+                    · {{ "{:,}".format((doc.content or '') | length) }} characters
+                    · {{ 'full article page' if doc.extra.full_text else 'text from the feed' }}
+                </div>
+            </div>
+            <div class="header-actions">
+                {% if doc.url %}
+                    <a class="btn-secondary" href="{{ doc.url }}" target="_blank" rel="noopener noreferrer">Open original ↗</a>
+                {% endif %}
+                {% if summary and summary.kept %}
+                    <button type="button" class="btn-secondary" onclick="copyExport('defanged', this)">Copy defanged</button>
+                    <button type="button" class="btn-secondary" onclick="downloadCsv()">Download CSV</button>
+                {% endif %}
+            </div>
+        </div>
+
+        {% if summary and summary.kept %}
+            <div class="collector-desc" style="margin: 0 0 4px;">
+                {{ summary.kept }} indicator{{ '' if summary.kept == 1 else 's' }} in this article, checked against the blocklists and the platform's memory just now
+                (no API calls). <strong>Report</strong>-grade indicators were defanged by the author or are hashes/IPs; plain domains and URLs in prose are recorded as weaker <strong>mentions</strong>.
+            </div>
+        {% endif %}
+        {% include "_ioc_results.html" %}
+
+        <section class="card-section">
+            <details {% if not (summary and summary.kept) %}open{% endif %}>
+                <summary class="section-heading" style="cursor: pointer; margin: 0;">Article text (as stored)</summary>
+                <div class="doc-fulltext">{{ doc.content }}</div>
+            </details>
+        </section>
+    </main>
+{% endblock %}

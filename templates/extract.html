@@ -1,0 +1,52 @@
+{% extends "_layout.html" %}
+
+{% block title %}Bulk Extract · OpenSightCTI{% endblock %}
+
+{% block content %}
+    <section class="query-panel" aria-label="Paste text to extract indicators">
+        <form method="POST" action="/extract" id="extract-form">
+            <label for="extract-text" class="metric-label">Paste a report, blog post, email or chat message</label>
+            <textarea id="extract-text" name="text" class="extract-textarea" spellcheck="false"
+                      placeholder="Paste any text. Defanged indicators (hxxps://evil[.]com, 1.2.3[.]4, user[@]mail[.]ru) are handled automatically."
+                      required>{{ text }}</textarea>
+            <div class="form-row" style="margin-top: 10px; align-items: center;">
+                <div class="input-wrapper">
+                    <input type="text" name="ignore_domains" value="{{ ignore_domains }}"
+                           placeholder="Optional: domains to ignore, e.g. the report's own site (talosintelligence.com)"
+                           aria-label="Domains to ignore">
+                </div>
+                <button type="submit" class="btn-primary">Extract Indicators</button>
+            </div>
+        </form>
+        <div class="query-hint">
+            Runs entirely on this machine: no API calls, no quota used, and the pasted text is not stored.
+            Indicators are checked against the platform's own memory of past lookups and sightings.
+        </div>
+    </section>
+
+    {% if summary %}
+        <main class="workbench-card">
+            <div class="workbench-header">
+                <div>
+                    <div class="ioc-eyebrow">Extraction results</div>
+                    <div class="ioc-title" style="font-family: var(--font-sans);">
+                        {{ summary.kept }} indicator{{ '' if summary.kept == 1 else 's' }} found
+                        <span class="text-muted" style="font-weight: 400; font-size: 0.85rem;">
+                            · {{ summary.suppressed }} filtered as likely false positives · {{ "{:,}".format(summary.chars) }} chars in {{ summary.ms }} ms
+                        </span>
+                    </div>
+                    {% if summary.truncated %}<div class="text-warn collector-desc">Input was longer than 500,000 characters and was truncated.</div>{% endif %}
+                </div>
+                {% if summary.kept %}
+                    <div class="header-actions">
+                        <button type="button" class="btn-secondary" id="copy-defanged-btn" onclick="copyExport('defanged', this)">Copy defanged</button>
+                        <button type="button" class="btn-secondary" id="copy-plain-btn" onclick="copyExport('value', this)">Copy plain</button>
+                        <button type="button" class="btn-secondary" onclick="downloadCsv()">Download CSV</button>
+                    </div>
+                {% endif %}
+            </div>
+
+            {% include "_ioc_results.html" %}
+        </main>
+    {% endif %}
+{% endblock %}

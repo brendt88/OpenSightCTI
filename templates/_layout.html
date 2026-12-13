@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}OpenSightCTI{% endblock %}</title>
+    <script>if (localStorage.getItem('cti-rail') === 'collapsed') document.documentElement.classList.add('rail-collapsed');</script>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+    {% block head %}{% endblock %}
+</head>
+<body>
+{% set nav = [
+    ('Investigate', [
+        ('lookup', '/' ~ (('?ioc=' ~ submitted_value | urlencode) if submitted_value else ''), 'Quick Lookup', 'Enrich one indicator across every source', 'search'),
+        ('report', '/report' ~ (('?ioc=' ~ submitted_value | urlencode) if submitted_value else ''), 'AI Report', 'Draft a CTI report from cached telemetry (Gemini)', 'report'),
+        ('extract', '/extract', 'Bulk Extract', 'Paste a report: pull out and triage every indicator', 'extract'),
+    ]),
+    ('Intelligence', [
+        ('library', '/library', 'Library', 'Search every collected article, post and file', 'library'),
+    ]),
+    ('Collection', [
+        ('sources', '/sources', 'Sources', 'Blogs, GitHub repos, Telegram and Bluesky you follow', 'sources'),
+        ('collectors', '/collectors', 'Collection', 'Background jobs, blocklist feeds and exploit datasets', 'collectors'),
+    ]),
+] %}
+{% set page_names = {'lookup': 'Quick Lookup', 'report': 'AI Report', 'extract': 'Bulk Extract', 'library': 'Library',
+                     'sources': 'Sources', 'collectors': 'Collection'} %}
+{% set quota_pct = ((daily_used or 0) * 100 / (daily_limit or 1)) | round | int %}
+
+<div class="app-shell">
+    <!-- LEFT NAVIGATION RAIL -->
+    <nav class="rail" aria-label="Main navigation">
+        <a class="rail-brand" href="/" title="OpenSightCTI">
+            <span class="rail-logo" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+            </span>
+            <span class="rail-text rail-brand-text">OpenSightCTI</span>
+        </a>
+
+        {% for group, items in nav %}
+            <div class="rail-group">
+                <div class="rail-group-label rail-text">{{ group }}</div>
+                {% for key, href, label, hint, icon in items %}
+                    <a href="{{ href }}" class="rail-link {% if active_page == key %}active{% endif %}" title="{{ label }}: {{ hint }}"
+                       {% if active_page == key %}aria-current="page"{% endif %}>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            {% if icon == 'search' %}<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                            {% elif icon == 'report' %}<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
+                            {% elif icon == 'extract' %}<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/>
+                            {% elif icon == 'library' %}<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+                            {% elif icon == 'sources' %}<path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/>
+                            {% else %}<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>{% endif %}
+                        </svg>
+                        <span class="rail-text">{{ label }}</span>
+                    </a>
+                {% endfor %}
+            </div>
+        {% endfor %}
+
+        <button type="button" class="rail-toggle" onclick="toggleRail()" title="Collapse / expand the menu" aria-label="Collapse or expand the menu">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"/></svg>
+            <span class="rail-text">Collapse</span>
+        </button>
+    </nav>
+
+    <div class="app-main">
+        <!-- TOP OMNI-BAR -->
+        <header class="topbar">
+            <div class="topbar-progress" id="topbar-progress" aria-hidden="true"></div>
+            <div class="topbar-page">{{ page_names.get(active_page, 'Workbench') }}</div>
+            <form class="omni" method="POST" action="/" id="omni-form" role="search"
+                  data-loading-text="Looking up in VirusTotal, OTX, Shodan and local intelligence…">
+                <div class="omni-field">
+                    <svg class="omni-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                    <input type="text" id="omni-input" name="ioc_input" autocomplete="off" spellcheck="false"
+                           value="{{ submitted_value if active_page == 'lookup' and submitted_value else '' }}"
+                           placeholder="IP, domain, URL, hash or CVE ID (defanged is fine)" aria-label="Indicator or search text" required>
+                    <kbd class="omni-kbd" aria-hidden="true">/</kbd>
+                </div>
+                <button type="submit" class="btn-primary omni-go submit-btn" data-busy-label="Looking up…" title="Enrich across every source (uses 1 VirusTotal call unless cached)">Look up</button>
+                <button type="button" class="btn-secondary omni-alt" onclick="omniLibrary()" title="Full-text search of collected articles and posts (no API calls)">Search Library</button>
+            </form>
+            <div class="topbar-status" id="omni-status" role="status" aria-live="polite" hidden>
+                <span class="spinner" aria-hidden="true"></span><span id="omni-status-text">Working…</span>
+                <span id="omni-status-timer" class="loading-timer">0s</span>
+            </div>
+            <div class="quota-pill {{ 'quota-danger' if quota_pct >= 90 else ('quota-warn' if quota_pct >= 70 else '') }}"
+                 title="VirusTotal daily budget used. Cached lookups (24 h) and everything collected locally cost nothing.">
+                <span class="quota-dot" aria-hidden="true"></span>
+                <span>VT {{ daily_used }}/{{ daily_limit }}</span>
+                <span class="quota-bar" aria-hidden="true"><span style="width: {{ [quota_pct, 100] | min }}%;"></span></span>
+            </div>
+        </header>
+
+        <div class="container">
+            {% block content %}{% endblock %}
+        </div>
+    </div>
+</div>
+
+<!-- RIGHT-HAND INSPECTOR DRAWER (preview a document / CVE without leaving the page) -->
+<div class="drawer-scrim" id="drawer-scrim" onclick="closeInspector()" hidden></div>
+<aside class="drawer" id="inspector" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true">
+    <header class="drawer-head">
+        <div style="min-width: 0;">
+            <div class="ioc-eyebrow" id="drawer-eyebrow">Preview</div>
+            <div class="drawer-title" id="drawer-title"></div>
+        </div>
+        <div class="header-actions">
+            <a class="btn-secondary" id="drawer-open" href="#">Open full page ↗</a>
+            <button type="button" class="btn-secondary" onclick="closeInspector()" aria-label="Close preview">Close ✕</button>
+        </div>
+    </header>
+    <div class="drawer-body" id="drawer-body"></div>
+</aside>
+
+<script>
+    // ---- Navigation rail collapse (remembered in this browser) ----
+    function toggleRail() {
+        const collapsed = document.documentElement.classList.toggle('rail-collapsed');
+        localStorage.setItem('cti-rail', collapsed ? 'collapsed' : 'expanded');
+    }
+
+    // ---- Omni-bar: "Search Library" uses the same box ----
+    function omniLibrary() {
+        const v = document.getElementById('omni-input').value.trim();
+        window.location = '/library' + (v ? '?q=' + encodeURIComponent(v) : '');
+    }
+
+    // ---- Busy state for any form that calls live APIs ----
+    document.querySelectorAll('form[data-loading-text]').forEach((form) => {
+        form.addEventListener('submit', () => {
+            const pageBanner = form.id !== 'omni-form' && document.getElementById('loading-banner');
+            const banner = pageBanner || document.getElementById('omni-status');
+            const textEl = pageBanner ? document.getElementById('loading-text') : document.getElementById('omni-status-text');
+            const timerEl = pageBanner ? document.getElementById('loading-timer') : document.getElementById('omni-status-timer');
+            if (textEl) textEl.textContent = form.dataset.loadingText || 'Working…';
+            if (banner) { banner.hidden = false; banner.classList.add('show'); }
+            document.getElementById('topbar-progress').classList.add('active');
+            const btn = form.querySelector('.submit-btn');
+            if (btn) {
+                // disable after the submit has been dispatched so the button's value is still sent
+                setTimeout(() => { btn.disabled = true; }, 0);
+                if (btn.dataset.busyLabel) btn.textContent = btn.dataset.busyLabel;
+            }
+            let seconds = 0;
+            setInterval(() => { seconds += 1; if (timerEl) timerEl.textContent = `${seconds}s`; }, 1000);
+        });
+    });
+
+    // ---- Keyboard: "/" focuses the main search box, Esc closes the preview ----
+    document.addEventListener('keydown', (e) => {
+        const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
+        if (e.key === '/' && !typing) {
+            const input = document.getElementById('ioc-input') || document.getElementById('omni-input');
+            if (input) { e.preventDefault(); input.focus(); input.select(); }
+        }
+        if (e.key === 'Escape') closeInspector();
+    });
+
+    // ---- Inspector drawer: any link with data-inspect previews the page it points to ----
+    let inspectorReturnFocus = null;
+    async function openInspector(url, title, eyebrow) {
+        const drawer = document.getElementById('inspector');
+        const body = document.getElementById('drawer-body');
+        inspectorReturnFocus = document.activeElement;
+        document.getElementById('drawer-title').textContent = title || '';
+        document.getElementById('drawer-eyebrow').textContent = eyebrow || 'Preview';
+        document.getElementById('drawer-open').href = url;
+        body.innerHTML = '<div class="drawer-loading"><span class="spinner"></span> Loading…</div>';
+        document.getElementById('drawer-scrim').hidden = false;
+        drawer.classList.add('open');
+        drawer.setAttribute('aria-hidden', 'false');
+        drawer.querySelector('.drawer-head button').focus({ preventScroll: true });
+        try {
+            const resp = await fetch(url, { headers: { 'X-Requested-With': 'inspector' } });
+            const doc = new DOMParser().parseFromString(await resp.text(), 'text/html');
+            const main = doc.querySelector('main');
+            if (!main) throw new Error('nothing to preview');
+            main.querySelectorAll('script, form').forEach((el) => el.remove());
+            main.querySelectorAll('[onclick]').forEach((el) => el.removeAttribute('onclick'));
+            main.style.marginTop = '0';
+            body.replaceChildren(document.importNode(main, true));
+        } catch (err) {
+            body.innerHTML = '<p class="query-hint">Could not load the preview. Use “Open full page”.</p>';
+        }
+    }
+    function closeInspector() {
+        const drawer = document.getElementById('inspector');
+        if (!drawer.classList.contains('open')) return;
+        drawer.classList.remove('open');
+        drawer.setAttribute('aria-hidden', 'true');
+        document.getElementById('drawer-scrim').hidden = true;
+        if (inspectorReturnFocus) inspectorReturnFocus.focus({ preventScroll: true });
+    }
+    document.addEventListener('click', (e) => {
+        const link = e.target.closest('[data-inspect]');
+        if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;   // modified clicks open normally
+        e.preventDefault();
+        openInspector(link.getAttribute('href'), link.dataset.inspectTitle || link.textContent.trim(), link.dataset.inspect);
+    });
+</script>
+{% block scripts %}{% endblock %}
+</body>
+</html>
