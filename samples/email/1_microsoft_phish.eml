@@ -1,0 +1,43 @@
+Received: from AM6PR02MB1234.eurprd02.prod.outlook.com (2603:10a6:20b:2::15) by
+ DB9PR02MB5678.eurprd02.prod.outlook.com with HTTPS; Sat, 19 Dec 2026 09:14:31 +0000
+Authentication-Results: spf=pass (sender IP is 45.155.205.233)
+ smtp.mailfrom=updates-msft-cdn.net; dkim=none (message not signed)
+ header.d=none;dmarc=none action=none header.from=updates-msft-cdn.net;compauth=fail
+ reason=001
+Received-SPF: Pass (protection.outlook.com: domain of updates-msft-cdn.net
+ designates 45.155.205.233 as permitted sender) receiver=protection.outlook.com;
+ client-ip=45.155.205.233; helo=mail.updates-msft-cdn.net;
+Received: from mail.updates-msft-cdn.net (45.155.205.233) by
+ AM6PR02MB1234.mail.protection.outlook.com (10.152.16.110) with Microsoft SMTP
+ Server id 15.20.7000.20; Sat, 19 Dec 2026 09:14:29 +0000
+Received: from localhost (unknown [10.8.0.12])
+ by mail.updates-msft-cdn.net (Postfix) with ESMTPSA id 4F1A2B3C
+ for <j.tan@example.com>; Sat, 19 Dec 2026 09:14:27 +0000 (UTC)
+Return-Path: bounce@updates-msft-cdn.net
+From: "Microsoft 365" <no-reply@updates-msft-cdn.net>
+Reply-To: billing-support@protonmail.com
+To: j.tan@example.com
+Subject: Action required: your mailbox storage is full
+Date: Sat, 19 Dec 2026 09:14:20 +0000
+Message-ID: <20261219091420.4F1A2B3C@updates-msft-cdn.net>
+X-Mailer: PHPMailer 6.8.0
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="BOUNDARY-1"
+
+--BOUNDARY-1
+Content-Type: text/html; charset="utf-8"
+
+<html><body>
+<p>Your mailbox has exceeded its limit. Verify your account within 24 hours or incoming mail will be suspended.</p>
+<p><a href="https://login-msoffice365-verify.com/owa/auth?user=j.tan">https://login.microsoftonline.com/owa</a></p>
+<p>Microsoft 365 Team</p>
+</body></html>
+
+--BOUNDARY-1
+Content-Type: text/html; name="Invoice_Dec.html"
+Content-Disposition: attachment; filename="Invoice_Dec.html"
+Content-Transfer-Encoding: base64
+
+PGh0bWw+PGJvZHk+VHJhaW5pbmcgc2FtcGxlOiBhIGZha2UgbG9naW4gcGFnZSB3b3VsZCBiZSBoZXJlLjwvYm9keT48L2h0bWw+
+
+--BOUNDARY-1--

@@ -1,0 +1,222 @@
+{% extends "_layout.html" %}
+
+{% block title %}Email Analyser · OpenSightCTI{% endblock %}
+{% block body_attrs %} data-copy-title="Email analysis"{% endblock %}
+
+{% set sev_class = {'high': 'MALICIOUS', 'medium': 'SUSPICIOUS', 'low': 'UNKNOWN', 'info': 'INFO'} %}
+
+{% macro auth_result(res) -%}
+    <span class="{{ 'auth-pass' if res == 'pass' else ('auth-fail' if res in ('fail', 'softfail', 'permerror') else 'auth-other') }}">{{ res }}</span>
+{%- endmacro %}
+
+{% block content %}
+    <section class="query-panel" aria-label="Paste an email">
+        <div class="panel-title">Email Analyser</div>
+        <form method="POST" action="/soc/email" enctype="multipart/form-data">
+            <textarea name="text" class="extract-textarea" style="min-height: 170px;" spellcheck="false"
+                      placeholder="Paste the full message source: headers (Received:, Authentication-Results:, From: …) and the body.">{{ text }}</textarea>
+            <div class="form-row" style="margin-top: 10px; align-items: center; gap: 12px;">
+                <button type="submit" class="btn-primary">Analyse</button>
+                <label class="text-muted" style="display: flex; align-items: center; gap: 8px; font-size: 13px;">
+                    or upload an .eml file
+                    <input type="file" name="eml" accept=".eml,.txt,message/rfc822" onchange="this.form.submit()" style="font-size: 13px;">
+                </label>
+            </div>
+        </form>
+        <details class="query-hint" style="margin-top: 10px;">
+            <summary style="cursor: pointer;">How do I get the full headers?</summary>
+            <ul style="margin: 6px 0 0 18px; padding: 0;">
+                <li><strong>Outlook (desktop):</strong> open the email &gt; File &gt; Properties &gt; copy "Internet headers". Or drag the email to your desktop to save a .msg (use "Save as" &gt; .eml if available).</li>
+                <li><strong>Outlook on the web / new Outlook:</strong> ⋯ &gt; View &gt; View message source.</li>
+                <li><strong>Gmail:</strong> ⋮ &gt; Show original &gt; Copy to clipboard (or Download original for the .eml).</li>
+                <li><strong>Thunderbird / Apple Mail:</strong> View &gt; Message Source (Ctrl+U) / View &gt; Message &gt; Raw Source.</li>
+            </ul>
+            Headers alone work too; paste the body as well to check links and attachments. Nothing is stored, no link is opened and no attachment is run.
+            The only outside lookup is the domain registration date (RDAP, the registries' free public service) for up to 4 sender / link domains.
+        </details>
+    </section>
+
+    {% if r and r.error %}
+        <div class="notice-banner" style="margin-top: 12px;">{{ r.error }}</div>
+    {% elif r %}
+        {% set lvl = r.headline[0] %}
+        <section class="triage-headline verdict-header verdict-{{ lvl }}" aria-live="polite"
+                 data-base-level="{{ lvl if lvl in ('MALICIOUS', 'SUSPICIOUS') else '' }}" data-base-text="{{ r.headline[1] }}">
+            <div class="verdict-score {{ lvl }}" style="width: auto; padding: 0 16px;">
+                <span class="verdict-label" style="margin: 0; font-size: 0.8rem;" id="headline-level">{{ lvl }}</span>
+            </div>
+            <div class="verdict-main">
+                <div class="ioc-eyebrow">Email assessment{% if filename %} · {{ filename }}{% endif %} · {{ r.identity.subject or '(no subject)' }}</div>
+                <div class="triage-headline-text" id="headline-text">{{ r.headline[1] }}</div>
+                <div class="verdict-pills">
+                    {% for s in ['high', 'medium', 'low'] %}
+                        {% if r.counts[s] %}<span class="pill {{ sev_class[s] }}">{{ r.counts[s] }}&nbsp;{{ s }} red flag{{ '' if r.counts[s] == 1 else 's' }}</span>{% endif %}
+                    {% endfor %}
+                    <span class="meta-chip" title="Verdicts for the sender domains, originating IP, links and attachment hashes (table below)">indicators:
+                        {% for level in ['MALICIOUS', 'SUSPICIOUS', 'UNKNOWN', 'CLEAN'] %}<span data-count="{{ level }}">{{ t.counts[level] }}</span>&nbsp;{{ level | lower }}{{ ' · ' if not loop.last }}{% endfor %}</span>
+                    {% if r.attachments %}<span class="meta-chip">{{ r.attachments | length }} attachment{{ '' if r.attachments | length == 1 else 's' }}</span>{% endif %}
+                </div>
+            </div>
+        </section>
+
+        <main class="workbench-card">
+            <section class="card-section">
+                <div class="table-toolbar">
+                    <h2 class="section-heading" style="margin: 0;">Red flags</h2>
+                    <button type="button" class="btn-secondary" onclick="copyResults(this)" title="Plain-text summary for a ticket">Copy results</button>
+                </div>
+                {% if r.findings %}
+                    <ul class="finding-list">
+                        {% for f in r.findings %}
+                            <li class="finding" data-copy-line="[{{ f.severity | upper }}] {{ f.title }}: {{ f.detail }}"
+                                data-export='{{ {"severity": f.severity, "title": f.title, "detail": f.detail} | tojson }}'>
+                                <span class="pill {{ sev_class[f.severity] }}">{{ f.severity }}</span>
+                                <div><div class="finding-title">{{ f.title }}</div><div class="finding-detail">{{ f.detail }}</div></div>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                {% else %}
+                    <p class="query-hint">No red flags in the headers or content.</p>
+                {% endif %}
+            </section>
+
+            <div class="email-grid">
+                <section class="card-section">
+                    <h2 class="section-heading">Who sent it</h2>
+                    {% set i = r.identity %}
+                    <table class="kv-table">
+                        <tbody>
+                            <tr><td>From</td><td><strong>{{ i.from_name or '—' }}</strong> <span class="mono">&lt;{{ i.from_addr }}&gt;</span>
+                                {% if r.identity.from_domain in r.lookalikes %}<span class="meta-chip text-warn">look-alike domain</span>{% endif %}</td></tr>
+                            <tr><td>Reply-To</td><td class="mono">{% if i.reply_to %}{{ i.reply_to | join(', ') }}{% else %}<span class="text-muted">same as From</span>{% endif %}</td></tr>
+                            <tr><td>Return-Path</td><td class="mono">{{ i.return_path or '—' }} <span class="text-muted" style="font-family: inherit;">(envelope sender: where bounces go)</span></td></tr>
+                            {% if i.sender %}<tr><td>Sender</td><td class="mono">{{ i.sender }}</td></tr>{% endif %}
+                            <tr><td>To</td><td class="mono">{{ i.to or '—' }}</td></tr>
+                            <tr><td>Subject</td><td>{{ i.subject or '—' }}</td></tr>
+                            <tr><td>Date</td><td class="mono">{{ i.date or '—' }}</td></tr>
+                            <tr><td>Message-ID</td><td class="mono">{{ i.message_id or '—' }}</td></tr>
+                            {% if i.mailer %}<tr><td>Sent with</td><td class="mono">{{ i.mailer }}</td></tr>{% endif %}
+                            {% for a in r.ages %}
+                                <tr><td>{{ a.label }} age</td><td><span class="mono">{{ a.domain }}</span>:
+                                    {% if a.created %}<span class="{{ 'text-warn' if a.recent }}">registered {{ a.created }}
+                                        ({{ a.age_days }} day{{ '' if a.age_days == 1 else 's' }} ago)</span>{% if a.registrar %}
+                                        <span class="text-muted">via {{ a.registrar }}</span>{% endif %}
+                                    {% else %}<span class="text-muted">{{ a.error }}</span>{% endif %}</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </section>
+
+                <section class="card-section">
+                    <h2 class="section-heading">Authentication</h2>
+                    {% if r.checks %}
+                        <table class="kv-table">
+                            <tbody>
+                                {% for c in r.checks %}
+                                    <tr><td>{{ c.name }}</td>
+                                        <td>{{ auth_result(c.result) }}
+                                            {% if c.domain %}<span class="mono"> · {{ c.domain }}</span>{% endif %}
+                                            {% if c.aligned is not none and c.result == 'pass' %}
+                                                <span class="meta-chip {{ '' if c.aligned else 'text-warn' }}">{{ 'matches From' if c.aligned else 'different from From' }}</span>
+                                            {% endif %}
+                                            <div class="text-muted" style="font-size: 12.5px; word-break: normal;">{{ c.meaning }}</div></td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        <div class="query-hint">These results are written by the receiving mail server (the top Authentication-Results header).
+                            A pass only proves which domain sent it: attackers' own domains pass too.</div>
+                        <details class="query-hint"><summary style="cursor: pointer;">Raw Authentication-Results</summary>
+                            <div class="decode-encoded">{{ r.auth_raw or 'Only Received-SPF was present.' }}</div></details>
+                    {% else %}
+                        <p class="query-hint">No Authentication-Results header in what was pasted. Paste the full original headers to see SPF, DKIM and DMARC.</p>
+                    {% endif %}
+                </section>
+            </div>
+
+            {% if r.hops %}
+                <section class="card-section" data-collapsed>
+                    <h2 class="section-heading" data-nav="Delivery path">Delivery path, oldest first</h2>
+                    <div class="table-wrap">
+                        <table class="hop-table">
+                            <thead><tr><th>#</th><th>From</th><th>To server</th><th>IP</th><th>With</th><th>Time</th><th>Delay</th></tr></thead>
+                            <tbody>
+                                {% for h in r.hops %}
+                                    <tr>
+                                        <td>{{ loop.index }}</td>
+                                        <td class="mono">{{ h.from or '—' }}</td>
+                                        <td class="mono">{{ h.by or '—' }}</td>
+                                        <td class="mono {{ 'hop-origin' if h.public_ip and h.public_ip == r.origin_ip }}">
+                                            {{ h.ips | join(', ') or '—' }}{% if h.public_ip and h.public_ip == r.origin_ip %}<div style="font-family: inherit; font-size: 11.5px;">originating IP{% if r.origin_context %} · {{ r.origin_context[0].provider }}, {{ r.origin_context[0].service }}{% endif %}</div>{% endif %}</td>
+                                        <td class="mono">{{ h.with or '—' }}</td>
+                                        <td class="mono">{{ h.time.strftime('%Y-%m-%d %H:%M:%S %z') if h.time else '—' }}</td>
+                                        <td class="mono {{ 'text-warn' if h.delay is not none and (h.delay < -300 or h.delay > 3600) }}">
+                                            {% if h.delay is none %}—{% elif h.delay < 60 %}{{ h.delay }}s{% elif h.delay < 3600 %}{{ h.delay // 60 }}m{% else %}{{ h.delay // 3600 }}h {{ (h.delay % 3600) // 60 }}m{% endif %}</td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="query-hint">
+                        The originating IP is the first public address in the chain{% if r.client_ip %}; the sender's own device reported
+                        <span class="mono">{{ r.client_ip }}</span> (X-Originating-IP){% endif %}. Hops added before the email reached
+                        your own mail servers are written by the sender's side and can be faked; the later ones are trustworthy.
+                    </div>
+                </section>
+            {% endif %}
+
+            {% if r.attachments %}
+                <section class="card-section">
+                    <h2 class="section-heading">Attachments</h2>
+                    <div class="table-wrap">
+                        <table class="hop-table">
+                            <thead><tr><th>Name</th><th>Type</th><th>Size</th><th>SHA256</th><th></th></tr></thead>
+                            <tbody>
+                                {% for a in r.attachments %}
+                                    <tr>
+                                        <td>{{ a.name }}</td><td class="mono">{{ a.type }}</td><td class="mono">{{ a.size }} B</td>
+                                        <td class="mono" style="word-break: break-all;">{{ a.sha256 or '—' }}</td>
+                                        <td>{% if a.sha256 %}<button type="button" class="btn-secondary" data-copy-value="{{ a.sha256 }}"
+                                                onclick="copyText(this, this.dataset.copyValue)">Copy</button>{% endif %}</td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="query-hint">Hashes are calculated from the decoded attachment; the files are never opened. Their verdicts are in the indicator table below.</div>
+                </section>
+            {% endif %}
+
+            {% include "_triage_indicators.html" %}
+            {% include "_playbook_panel.html" %}
+            {% include "_export_panel.html" %}
+        </main>
+    {% else %}
+        <section class="welcome" style="margin-top: 0;">
+            <div class="welcome-grid">
+                <div class="welcome-card">
+                    <span class="welcome-icon wi-blue" aria-hidden="true">1</span>
+                    <span class="welcome-card-title">Who really sent it?</span>
+                    <span class="welcome-card-desc">Display name vs real address, Reply-To tricks, look-alike domains, and whether SPF, DKIM and DMARC back the sender up.</span>
+                </div>
+                <div class="welcome-card">
+                    <span class="welcome-icon wi-amber" aria-hidden="true">2</span>
+                    <span class="welcome-card-title">Where did it come from?</span>
+                    <span class="welcome-card-desc">Every mail server it passed through, oldest first, with the originating IP and the delay at each hop.</span>
+                </div>
+                <div class="welcome-card">
+                    <span class="welcome-icon wi-green" aria-hidden="true">3</span>
+                    <span class="welcome-card-title">Is the content dangerous?</span>
+                    <span class="welcome-card-desc">Links that show one site and go to another, risky attachments (hashed, never opened), pressure language, and a verdict for every indicator.</span>
+                </div>
+            </div>
+        </section>
+    {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/sections.js') }}"></script>
+<script src="{{ url_for('static', filename='js/triage.js') }}"></script>
+<script src="{{ url_for('static', filename='js/ai_privacy.js') }}"></script>
+<script src="{{ url_for('static', filename='js/export.js') }}"></script>
+<script src="{{ url_for('static', filename='js/playbook.js') }}"></script>
+{% endblock %}

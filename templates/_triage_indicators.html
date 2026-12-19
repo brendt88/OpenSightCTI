@@ -1,0 +1,43 @@
+{# Indicator verdict table + skipped list, shared by Alert Triage and the Email analyser. `t` is triage.triage()'s result. #}
+<section class="card-section">
+    <div class="table-toolbar">
+        <h2 class="section-heading" style="margin: 0;" data-nav="Indicators">Indicators, worst first</h2>
+        <div class="row-actions" style="align-items: center;">
+            <span class="query-hint" id="enrich-status" style="margin: 0;"></span>
+            {% if t.unknown %}
+                <button type="button" class="btn-primary" style="height: 32px;" id="enrich-all" onclick="enrichAll()"
+                        title="Live lookup for the UNKNOWN indicators (1 VirusTotal call each; pauses automatically at 4 per minute). Known ones can be enriched row by row.">
+                    Enrich unknowns ({{ [t.unknown, 20] | min }}{% if t.unknown > 20 %} of {{ t.unknown }}{% endif %})
+                </button>
+                <button type="button" class="btn-secondary" id="enrich-stop" onclick="stopEnrich()" hidden>Stop</button>
+            {% endif %}
+            {% if t.rows %}<button type="button" class="btn-secondary" onclick="copyResults(this)" title="Plain-text table for a ticket or chat">Copy results</button>{% endif %}
+        </div>
+    </div>
+    {% if t.rows %}
+        <div class="table-wrap">
+            <table class="triage-table">
+                <thead><tr><th>Verdict</th><th>Indicator</th><th>Why</th><th>Seen in</th><th>Actions</th></tr></thead>
+                <tbody>
+                    {% for r in t.rows %}{% include "_triage_row.html" %}{% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p class="query-hint">No public IPs, domains, URLs or hashes found{% if t.suppressed %} ({{ t.suppressed }} filtered as internal or likely benign){% endif %}.</p>
+    {% endif %}
+    {% if t.truncated %}<div class="query-hint">Only the first 300 indicators are shown.</div>{% endif %}
+    {% if t.filtered %}
+        <details class="triage-filtered"{% if not t.rows %} open{% endif %}>
+            <summary>{{ t.suppressed }} item(s) skipped, and why</summary>
+            <table class="triage-table compact">
+                <tbody>
+                    {% for f in t.filtered %}
+                        <tr><td><span class="tag">{{ f.type|upper if f.type in ('ip', 'url') else f.type|capitalize }}</span></td>
+                            <td class="filtered-value">{{ f.value }}</td><td>{{ f.reason }}{% if f.hidden %} <span class="text-warn">(was hidden in encoded content)</span>{% endif %}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </details>
+    {% endif %}
+</section>

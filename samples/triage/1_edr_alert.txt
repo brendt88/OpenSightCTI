@@ -1,0 +1,17 @@
+{
+  "alert_id": "EDR-20261219-0042",
+  "timestamp": "2026-12-19T09:02:11Z",
+  "severity": "High",
+  "rule": "Suspicious process downloaded executable from rare external host",
+  "host": "WKS-FIN-017.corp.local",
+  "user": "CORP\\j.tan",
+  "internal_ip": "10.20.4.17",
+  "process": "C:\\Users\\j.tan\\AppData\\Local\\Temp\\upd.exe",
+  "sha256": "65fd3e98119cdbbc9d47e6c521e35f3f382fadad31a3053bc019bdbf57ad687a",
+  "network": [
+    {"dst_ip": "132.243.175.158", "dst_port": 8008, "url": "http://132.243.175.158:8008/FinalNimAgent.exe"},
+    {"dst_ip": "179.43.175.22", "dst_port": 443},
+    {"dst_host": "td-pool-01.f1push-eino.workers.dev", "dst_port": 443},
+    {"dst_ip": "8.8.8.8", "dst_port": 53}
+  ]
+}

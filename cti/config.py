@@ -58,6 +58,11 @@ RATE_LIMITS = {
     "openphish":     (60.0, 10),
     "torproject":    (60.0, 10),
     "spamhaus":      (60.0, 10),
+    # Noise / context data (cti/noise.py)
+    "ipranges":      (2.0, 100),    # providers' published IP range lists, once a day
+    "tranco":        (5.0, 20),     # popular-domain list, weekly (~10 MB; the URL redirects once)
+    "rdap":          (1.0, 500),    # domain registration dates from the registries
+    "rdap_bootstrap": (5.0, 20),    # IANA's list of which registry answers for which domain ending
     # RSS/blog collection: one limiter PER HOST ("rss:blog.example.com"), shared by feed + article fetches
     "rss:*":         (3.0, 300),
     # GitHub: raw file downloads are not API calls; the REST API is 60/hour keyless (5,000 with GITHUB_TOKEN)

@@ -1,0 +1,27 @@
+Received: from mx.example.com (mx.example.com [203.0.113.25])
+ by mail.example.com with ESMTPS id x12; Sat, 19 Dec 2026 02:03:10 +0000
+Authentication-Results: mx.example.com;
+ spf=pass smtp.mailfrom=gmail.com;
+ dkim=pass header.d=gmail.com header.s=20230601;
+ dmarc=pass (p=NONE) header.from=gmail.com
+Received: from mail-wr1-f41.google.com (mail-wr1-f41.google.com [209.85.221.41])
+ by mx.example.com with ESMTPS id y34; Sat, 19 Dec 2026 02:03:08 +0000
+Received: by mail-wr1-f41.google.com with SMTP id z56
+ for <finance@example.com>; Fri, 18 Dec 2026 18:03:05 -0800 (PST)
+From: "David Chen - CEO" <david.chen.office@gmail.com>
+Reply-To: d.chen.ceo@proton.me
+To: finance@example.com
+Subject: Urgent payment request - confidential
+Date: Fri, 18 Dec 2026 18:03:01 -0800
+Message-ID: <CAJ+abc123@mail.gmail.com>
+MIME-Version: 1.0
+Content-Type: text/plain; charset="utf-8"
+
+Hi,
+
+I need you to process an urgent wire transfer today for a confidential acquisition.
+I am in meetings all day so reply by email only. Please confirm once you have the
+updated bank details ready and I will send the amount.
+
+David
+Sent from my iPhone

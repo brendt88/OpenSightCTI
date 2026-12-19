@@ -1,0 +1,32 @@
+{
+  "id": "account_compromise",
+  "title": "Suspicious sign-in / account compromise",
+  "summary": "An account may be used by someone else (risky or impossible-travel sign-in, MFA abuse, brute force, stolen credentials). Cut off access first, then confirm with the user.",
+  "triggers": [
+    {"if": "signal:login", "score": 5},
+    {"if": "signal:mailbox", "score": 3},
+    {"if": "credential_theft", "score": 2}
+  ],
+  "phases": [
+    {"name": "Contain", "steps": [
+      {"id": "revoke", "text": "Revoke all sessions and refresh tokens for {user} and reset the password.", "critical": true},
+      {"id": "block_ip", "when": "bad_ip", "text": "Block the sign-in source {bad_ips} (Conditional Access named location / firewall)."},
+      {"id": "mfa", "text": "Review {user}'s MFA methods and remove any method the user did not add."}
+    ]},
+    {"name": "Investigate", "steps": [
+      {"id": "confirm", "text": "Contact {user} through a separate channel (phone or chat, not email) and ask whether the sign-in was them."},
+      {"id": "user_decision", "decision": true, "text": "Was it the user (travel, VPN, new phone)? If yes: close as benign true positive and record why. If no: treat the account as compromised and continue."},
+      {"id": "signins", "text": "Review {user}'s sign-ins and logons: new countries, new devices, legacy protocols.", "query": "kql"},
+      {"id": "mailbox", "text": "Check for new inbox rules, forwarding to outside addresses and new OAuth app consents."},
+      {"id": "actions", "text": "List what the account did after the suspicious sign-in: files opened, emails sent, admin changes."}
+    ]},
+    {"name": "Eradicate", "steps": [
+      {"id": "cleanup", "text": "Remove attacker inbox rules, forwarding, app consents and MFA methods."},
+      {"id": "notify_contacts", "text": "If the account sent email during the compromise, warn the recipients (it may have been used for internal phishing)."}
+    ]},
+    {"name": "Recover & close", "steps": [
+      {"id": "restore", "text": "Re-enable {user} with fresh MFA registration; watch sign-ins for 14 days."},
+      {"id": "close", "text": "Set the analyst verdict and attach the ticket export to the case."}
+    ]}
+  ]
+}

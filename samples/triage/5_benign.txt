@@ -1,0 +1,7 @@
+User reported "weird popup" on WKS-HR-004 (10.20.6.4).
+Browser history around the time:
+  https://www.google.com/search?q=leave+form
+  https://outlook.office.com/mail/
+  https://github.com/microsoft/vscode/releases
+  https://www.youtube.com/watch?v=dQw4w9WgXcQ
+DNS server: 8.8.8.8, gateway 192.168.0.1

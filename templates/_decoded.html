@@ -1,0 +1,94 @@
+{# What was hidden in the pasted text, layer by layer, and what it does. `d` is cti.decoder.decode()'s result. #}
+{% if d.behaviours %}
+<section class="card-section">
+    <div class="table-toolbar" style="margin-bottom: 8px;">
+        <h2 class="section-heading" style="margin: 0;" data-nav="Behaviour">What these commands do</h2>
+        <span class="query-hint" style="margin: 0;">Click an evidence line to see it highlighted in the full command; click again to come back.</span>
+    </div>
+    <ul class="behaviour-list">
+        {% for b in d.behaviours %}
+            <li class="behaviour" data-export='{{ {"technique": b.technique, "label": b.label, "severity": b.severity} | tojson }}'
+                <span class="pill {{ 'MALICIOUS' if b.severity == 'high' else 'SUSPICIOUS' }}">{{ b.severity }}</span>
+                <div class="behaviour-body">
+                    <div class="behaviour-label">{{ b.label }}</div>
+                    <div class="text-muted behaviour-attack">
+                        MITRE ATT&amp;CK
+                        <a class="related-link" href="https://attack.mitre.org/techniques/{{ b.technique | replace('.', '/') }}/"
+                           target="_blank" rel="noopener noreferrer">{{ b.technique }}</a> · {{ b.technique_name }}
+                    </div>
+                    {% if b.where is not none %}
+                        <button type="button" class="behaviour-evidence jumpable" onclick="toggleEvidence(this)"
+                                data-where="{{ b.where }}" data-start="{{ b.start }}" data-match="{{ b.match }}"
+                                title="Show this in the full {{ 'pasted text' if b.where == 'src' else 'decoded command' }}">{{ b.evidence }}<span class="jump-cue">{{ 'in pasted text ↑' if b.where == 'src' else 'layer ' ~ d.layers[b.where].depth ~ ' ↓' }}</span></button>
+                    {% else %}
+                        <code class="behaviour-evidence">{{ b.evidence }}</code>
+                    {% endif %}
+                </div>
+            </li>
+        {% endfor %}
+    </ul>
+</section>
+{% endif %}
+{% if d.layers %}
+<section class="card-section"{% if collapse_layers | default(true) %} data-collapsed{% endif %}>
+    <h2 class="section-heading" data-nav="Decoded layers">Decoded content, layer by layer</h2>
+    {% for l in d.layers %}
+        <div class="decode-layer" id="decode-layer-{{ loop.index0 }}" style="margin-left: {{ [(l.depth - 1) * 24, 96] | min }}px;">
+            <div class="decode-layer-head">
+                <span class="tag">Layer {{ l.depth }}</span>
+                <span>{{ l.kind_label }}{% if l.notes %} · {{ l.notes | join(', ') }}{% endif %}</span>
+                <button type="button" class="btn-secondary decode-copy" data-copy-value="{{ l.decoded }}"
+                        onclick="navigator.clipboard.writeText(this.dataset.copyValue).then(() => { this.textContent = 'Copied'; setTimeout(() => { this.textContent = 'Copy'; }, 1500); })">Copy</button>
+            </div>
+            <div class="decode-encoded" title="Encoded input">{{ l.encoded | truncate(180, true, '…') }}</div>
+            <pre class="decode-output">{{ l.decoded }}</pre>
+        </div>
+    {% endfor %}
+    {% if d.truncated %}<div class="query-hint">Stopped after 40 decoded pieces.</div>{% endif %}
+</section>
+{% endif %}
+<script>
+    // Evidence -> full command: highlight the matched words where they really are, then toggle back.
+    function clearEvidence() {
+        document.querySelectorAll('.behaviour-evidence.active').forEach((b) => b.classList.remove('active'));
+        document.querySelectorAll('.decode-output mark').forEach((m) => { const pre = m.parentNode; pre.textContent = pre.textContent; });
+        document.querySelectorAll('.decode-layer.focus').forEach((l) => l.classList.remove('focus'));
+    }
+    function findMatch(text, match, start) {
+        // Offsets come from the server; search near them so odd characters can't shift the highlight.
+        let i = text.indexOf(match, Math.max(0, start - 20));
+        if (i === -1) i = text.toLowerCase().indexOf(match.toLowerCase());
+        return i;
+    }
+    function toggleEvidence(btn) {
+        const wasActive = btn.classList.contains('active');
+        clearEvidence();
+        if (wasActive) { btn.scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
+        btn.classList.add('active');
+        const match = btn.dataset.match, start = +btn.dataset.start;
+        if (btn.dataset.where === 'src') {
+            const ta = document.querySelector('textarea[name="text"]');
+            const i = findMatch(ta.value, match, start);
+            if (i < 0) return;
+            ta.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            ta.focus({ preventScroll: true });
+            ta.setSelectionRange(i, i + match.length);
+            const line = ta.value.slice(0, i).split('\n').length - 1;
+            ta.scrollTop = Math.max(0, line * (parseFloat(getComputedStyle(ta).lineHeight) || 20) - 40);
+            return;
+        }
+        const layer = document.getElementById('decode-layer-' + btn.dataset.where);
+        const hidden = layer.closest('section.collapsed');   // open "Decoded layers" if it is collapsed
+        if (hidden) hidden.querySelector('.section-heading').click();
+        const pre = layer.querySelector('.decode-output');
+        const text = pre.textContent, i = findMatch(text, match, start);
+        if (i < 0) return;
+        const mark = document.createElement('mark');
+        mark.textContent = text.slice(i, i + match.length);
+        pre.textContent = '';
+        pre.append(text.slice(0, i), mark, text.slice(i + match.length));
+        layer.classList.add('focus');
+        layer.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        pre.scrollTop = Math.max(0, mark.offsetTop - pre.offsetTop - 40);
+    }
+</script>

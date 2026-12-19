@@ -1,0 +1,14 @@
+{
+  "alertName": "Impossible travel activity",
+  "product": "Microsoft Entra ID Protection",
+  "timestamp": "2026-12-19T03:41:52Z",
+  "severity": "Medium",
+  "user": "m.wong@example-corp.com",
+  "riskLevel": "high",
+  "riskDetail": "Sign-in from Frankfurt, DE 38 minutes after a sign-in from Singapore, SG",
+  "signIns": [
+    {"time": "2026-12-19T03:03:10Z", "ipAddress": "203.117.32.18", "location": "Singapore, SG", "app": "Outlook", "mfa": "satisfied"},
+    {"time": "2026-12-19T03:41:52Z", "ipAddress": "185.220.101.47", "location": "Frankfurt, DE", "app": "OfficeHome", "mfa": "MFA push approved after 6 prompts", "userAgent": "python-requests/2.31"}
+  ],
+  "followUp": "New inbox rule 'RSS sync' created 2026-12-19T03:52:04Z moving messages containing 'invoice' to RSS Feeds"
+}

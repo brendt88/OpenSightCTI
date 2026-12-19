@@ -1,0 +1,9 @@
+Ticket VULN-3381 - External scan findings for DMZ hosts
+
+vpn-gw01   Palo Alto GlobalProtect   CVE-2024-3400   Critical
+web-dmz02  Citrix NetScaler ADC      CVE-2023-4966   Critical
+app-dmz05  Apache Log4j 2.14         CVE-2021-44228  Critical
+web-dmz03  OpenSSH 9.6               CVE-2024-6387   High
+intra-07   jQuery 1.12               CVE-2020-11023  Medium
+
+Please advise which to patch first.

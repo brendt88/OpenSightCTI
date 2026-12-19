@@ -3,7 +3,7 @@ import re
 import time
 from datetime import datetime, timezone
 
-from flask import Flask, request, render_template, g, redirect, url_for, abort
+from flask import Flask, request, render_template, g, redirect, url_for, abort, make_response, jsonify
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_limiter.errors import RateLimitExceeded
@@ -18,7 +18,10 @@ from cti.indicators import classify_and_validate_ioc
 from cti.enrichment import fetch_report, backfill_intel_from_cache
 from cti.ai_report import CTI_REPORT_TEMPLATES, generate_gemini_cti_report
 from cti.scoring import compute_risk_score
-from cti import scheduler, rss, library, github, telegram, bluesky
+from cti import scheduler, rss, library, github, telegram, bluesky, triage, decoder, emailcheck
+from cti import export as soc_export
+from cti import soc_draft
+from cti import playbooks as soc_playbooks
 from cti.lang import LANG_NAMES
 from cti.exploits import annotate_vuln_intel, dataset_counts as exploit_counts
 from cti.cve_intel import parse_cve_id, cve_profile
@@ -239,6 +242,199 @@ def extract_page():
     if text.strip():
         analysis = analyze_text(text, [d for d in re.split(r"[,\s]+", ignore) if d])
     return render_template("extract.html", active_page="extract", text=text, ignore_domains=ignore, **analysis)
+
+
+# --- SOC MODE ---
+MODE_COOKIE = dict(max_age=365 * 86400, samesite="Lax", httponly=True)
+
+
+@app.route("/mode/<mode>")
+def switch_mode(mode):
+    """Threat Intel / SOC switch: remembers the choice for shared pages (Quick Lookup, Library)."""
+    if mode not in ("ti", "soc"):
+        abort(404)
+    resp = redirect("/soc/triage" if mode == "soc" else "/")
+    resp.set_cookie("cti_mode", mode, **MODE_COOKIE)
+    return resp
+
+
+@app.route("/soc/triage", methods=["GET", "POST"])
+def triage_page():
+    """Paste anything; get a verdict for every indicator from local intelligence (no API calls).
+    The pasted text is not stored."""
+    text = request.form.get("text", "") if request.method == "POST" else ""
+    ignore = request.form.get("ignore_domains", "") if request.method == "POST" else ""
+    result = triage.triage(text, [d for d in re.split(r"[,\s]+", ignore) if d]) if text.strip() else None
+    first_line = next((l.strip() for l in text.splitlines() if l.strip() and l.strip() not in "{}[]"), "")
+    export_ctx = {"kind": "triage", "title": _alert_title(text) or first_line[:100], "asset": soc_export.alert_asset(text),
+                  "signals": soc_playbooks.text_signals(text),
+                  "org_domains": [d.strip() for d in re.split(r"[\s,;]+", ignore or "") if d.strip()]}
+    if "email" in export_ctx["signals"]:
+        export_ctx["email"] = _pasted_email(text)
+    resp = make_response(render_template("triage.html", active_page="triage", text=text, ignore_domains=ignore,
+                                         t=result, export_ctx=export_ctx, lvl=result["headline"][0] if result else "UNKNOWN"))
+    resp.set_cookie("cti_mode", "soc", **MODE_COOKIE)
+    return resp
+
+
+@app.route("/soc/decode", methods=["GET", "POST"])
+def decode_page():
+    """Decode PowerShell -Enc, Base64, hex, %-encoding... layer by layer, and flag what the commands do.
+    Pure text processing: nothing is executed, fetched or stored."""
+    text = request.form.get("text", "") if request.method == "POST" else ""
+    resp = make_response(render_template("decode.html", active_page="decode", text=text,
+                                         d=decoder.decode(text) if text.strip() else None))
+    resp.set_cookie("cti_mode", "soc", **MODE_COOKIE)
+    return resp
+
+
+def _sender_hunt(addresses):
+    """Hunt own domains by domain, but free-mail senders (gmail, protonmail...) only by exact address:
+    'every e-mail from protonmail.com' would flood the results."""
+    from cti.lookalike import FREE_MAIL
+    addrs = sorted({a.strip().lower() for a in addresses if a and "@" in a})
+    return {"sender_domains": sorted({a.split("@")[-1] for a in addrs} - FREE_MAIL),
+            "sender_addresses": [a for a in addrs if a.split("@")[-1] in FREE_MAIL]}
+
+
+def _pasted_email(text: str) -> dict:
+    """From / Reply-To / Subject lines of an email pasted as plain text into Alert Triage (not kept)."""
+    def header(name):
+        m = re.search(rf"(?im)^{name}\s*:\s*(.+)$", text or "")
+        return m.group(1).strip()[:200] if m else ""
+    addr = lambda v: re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", v)
+    sender, reply = header("from"), header("reply-to")
+    return {"from": sender, "reply_to": addr(reply), "subject": header("subject"), "date": header("date"),
+            **_sender_hunt(addr(sender) + addr(reply))}
+
+
+def _alert_title(text: str) -> str:
+    """A ticket title from common alert fields (rule / title / alert name), if the paste has one."""
+    m = re.search(r'(?im)^\s*"?(?:rule_?name|rule|title|alert_?name|alert|signature)"?\s*[:=]\s*"?([^"\n,{}]{6,120})', text or "")
+    return m.group(1).strip() if m else ""
+
+
+@app.route("/soc/export", methods=["POST"])
+def soc_export_route():
+    """Ticket text + KQL / SPL / Sigma / CSV / defanged list, templated from the page's current results. Not stored."""
+    if (request.content_length or 0) > 2_000_000:
+        return "Too much data to export.", 413
+    ctx = request.get_json(silent=True)
+    if not isinstance(ctx, dict):
+        return "Expected a JSON object.", 400
+    for key in ("rows", "behaviours", "findings"):
+        if not isinstance(ctx.get(key, []), list):
+            return f"'{key}' must be a list.", 400
+        ctx[key] = [x for x in ctx.get(key, []) if isinstance(x, dict)]
+    if not isinstance(ctx.get("email"), (dict, type(None))):
+        ctx["email"] = None
+    return jsonify(soc_export.build_all(ctx))
+
+
+@app.route("/soc/playbook", methods=["POST"])
+def soc_playbook_route():
+    """Suggested response playbook for the page's current results (local templating, nothing stored)."""
+    if (request.content_length or 0) > 2_000_000:
+        return "Too much data.", 413
+    ctx = request.get_json(silent=True)
+    if not isinstance(ctx, dict):
+        return "Expected a JSON object.", 400
+    for key in ("rows", "behaviours", "findings", "signals"):
+        ctx[key] = ctx.get(key) if isinstance(ctx.get(key), list) else []
+    chosen = ctx.get("playbook_id") if isinstance(ctx.get("playbook_id"), str) else None
+    return jsonify(soc_playbooks.recommend(ctx, chosen))
+
+
+@app.route("/soc/playbook/suggest", methods=["POST"])
+@limiter.limit("3 per minute; 40 per day", methods=["POST"], exempt_when=lambda: not (request.get_json(silent=True) or {}).get("send"))
+def soc_playbook_suggest_route():
+    """Optional Gemini extra steps. send=false returns only the preview of what would be sent (no outside call)."""
+    if (request.content_length or 0) > 2_000_000:
+        return "Too much data.", 413
+    ctx = request.get_json(silent=True)
+    if not isinstance(ctx, dict):
+        return "Expected a JSON object.", 400
+    for key in ("rows", "behaviours", "findings"):
+        ctx[key] = [x for x in ctx.get(key, []) if isinstance(x, dict)] if isinstance(ctx.get(key), list) else []
+    return jsonify(soc_draft.suggest(ctx, send=bool(ctx.get("send"))))
+
+
+@app.route("/soc/draft", methods=["POST"])
+@limiter.limit("3 per minute; 40 per day", methods=["POST"], exempt_when=lambda: not (request.get_json(silent=True) or {}).get("send"))
+def soc_draft_route():
+    """Explicit-click Gemini narrative. Only minimised, defanged findings are sent (see cti/soc_draft.py)."""
+    if (request.content_length or 0) > 2_000_000:
+        return "Too much data.", 413
+    ctx = request.get_json(silent=True)
+    if not isinstance(ctx, dict):
+        return "Expected a JSON object.", 400
+    for key in ("rows", "behaviours", "findings"):
+        ctx[key] = [x for x in ctx.get(key, []) if isinstance(x, dict)] if isinstance(ctx.get(key), list) else []
+    return jsonify(soc_draft.draft(ctx, send=bool(ctx.get("send"))))
+
+
+@app.route("/soc/email", methods=["GET", "POST"])
+def email_page():
+    """Paste a raw email (or upload the .eml): sender identity, SPF/DKIM/DMARC, delivery path, red flags, and a
+    verdict for every sender domain, originating IP, link and attachment. Nothing is stored or opened."""
+    text, filename, raw = "", None, None
+    if request.method == "POST":
+        upload = request.files.get("eml")
+        if upload and upload.filename:
+            filename = upload.filename
+            raw = upload.read(emailcheck.MAX_BYTES + 1)
+        else:
+            text = request.form.get("text", "")
+            raw = text if text.strip() else None
+    result, t = None, None
+    if raw:
+        if len(raw) > emailcheck.MAX_BYTES:
+            result = {"error": "The email is larger than 10 MB."}
+        else:
+            result = emailcheck.analyse(raw)
+        if not result.get("error"):
+            emailcheck.add_network_context(result)   # domain ages (RDAP) + who runs the originating IP
+            t = triage.triage(result["triage_text"])
+            for row in t["rows"]:
+                row["roles"] = result["roles"].get(row["value"].lower(), [])
+            level, text_v = result["verdict"]
+            if t["counts"]["MALICIOUS"]:
+                level, text_v = "MALICIOUS", (f"{t['counts']['MALICIOUS']} known-malicious indicator(s) in this email"
+                                              + (f", plus {result['counts']['high']} red flag(s)" if result["counts"]["high"] else "")
+                                              + ": treat as phishing, block and check who clicked")
+            result["headline"] = (level, text_v)
+    export_ctx = None
+    if result and not result.get("error"):
+        i = result["identity"]
+        export_ctx = {"kind": "email", "title": i["subject"] or "Suspicious email",
+                      "email": {"from": f'{i["from_name"]} <{i["from_addr"]}>'.strip(), "reply_to": i["reply_to"],
+                                "subject": i["subject"], "date": i["date"], "origin_ip": result.get("origin_ip") or "",
+                                "attachments": [a["name"] for a in result["attachments"]],
+                                **_sender_hunt([i["from_addr"]] + list(i["reply_to"]))},
+                      # the recipients' domain is (almost always) your organisation's: masked before any Gemini call
+                      "org_domains": sorted({a.split("@")[1].lower() for a in re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", i["to"] or "")})}
+    resp = make_response(render_template("email.html", active_page="email", text=text, filename=filename, r=result, t=t,
+                                         export_ctx=export_ctx, lvl=result["headline"][0] if result and not result.get("error") else "UNKNOWN"))
+    resp.set_cookie("cti_mode", "soc", **MODE_COOKIE)
+    return resp
+
+
+@app.route("/soc/triage/enrich", methods=["POST"])
+@limiter.shared_limit(VT_LIMIT, scope="vt_live", methods=["POST"],
+                      deduct_when=lambda resp: getattr(g, "made_live_vt_call", False))
+def triage_enrich():
+    """Live lookup for one triage row (same sources and cache as Quick Lookup). Returns the updated row HTML."""
+    g.made_live_vt_call = False
+    ioc_type, clean, err = classify_and_validate_ioc(request.form.get("value", ""))
+    if err or ioc_type != request.form.get("type"):
+        return (err or "Indicator type changed during validation."), 400
+    report, error, g.made_live_vt_call = fetch_report(ioc_type, clean)
+    if not report:
+        return (error or "Lookup failed."), 502
+    _annotate_exploits(report)
+    own = [d for d in re.split(r"[,\s]+", request.form.get("own", "")) if d][:20]
+    row = triage.live_row(request.form.get("type"), request.form.get("value"), report, own)
+    return render_template("_triage_row.html", r=row)
 
 
 # --- SOURCES (managed feed list) ---
@@ -605,6 +801,8 @@ def collectors_settings():
 
 @app.errorhandler(RateLimitExceeded)
 def handle_rate_limit(e):
+    if request.path.startswith("/soc/"):
+        return "VirusTotal allows 4 live lookups per minute (500 per day). Waiting before the next one.", 429
     page = "report" if request.path.startswith("/report") else "lookup"
     return render_dashboard(
         page, status=429,

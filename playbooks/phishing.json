@@ -1,0 +1,103 @@
+{
+  "id": "phishing",
+  "title": "Phishing email",
+  "summary": "A malicious or suspicious email reached users. Remove every copy, block the sender and links, and find anyone who clicked.",
+  "triggers": [
+    {
+      "if": "email_bad",
+      "score": 5
+    },
+    {
+      "if": "email",
+      "score": 1
+    },
+    {
+      "if": "red_flags",
+      "score": 2
+    },
+    {
+      "if": "email_link",
+      "score": 1
+    }
+  ],
+  "phases": [
+    {
+      "name": "Contain",
+      "steps": [
+        {
+          "id": "purge",
+          "text": "Find every copy of the email (sender {sender}, subject \"{subject}\") and remove it from all mailboxes.",
+          "query": "kql",
+          "critical": true
+        },
+        {
+          "id": "block_domain",
+          "when": "has_sender_domains",
+          "text": "Block the sender domain {sender_domains} at the mail gateway."
+        },
+        {
+          "id": "block_address",
+          "when": "has_sender_addresses",
+          "text": "Block the free-mail address {sender_addresses} (not the whole provider)."
+        },
+        {
+          "id": "block_links",
+          "when": "bad_domain",
+          "text": "Block {bad_domains} on the proxy / DNS filter."
+        }
+      ]
+    },
+    {
+      "name": "Investigate",
+      "steps": [
+        {
+          "id": "clicks",
+          "text": "Check who clicked the links and who opened the attachment.",
+          "query": "kql"
+        },
+        {
+          "id": "click_decision",
+          "decision": true,
+          "text": "Did anyone click the link, open the attachment or reply? If yes: reset their password, revoke their sessions and follow the Account compromise playbook for each of them. If no: continue."
+        },
+        {
+          "id": "replies",
+          "when": "has_reply_to",
+          "text": "Check whether anyone replied to {reply_to}: replies go to the attacker."
+        },
+        {
+          "id": "attachment",
+          "when": "has_attachments",
+          "text": "Search EDR for the attachment ({attachments}) and check whether it was opened or ran anything.",
+          "query": "kql"
+        }
+      ]
+    },
+    {
+      "name": "Eradicate",
+      "steps": [
+        {
+          "id": "report",
+          "text": "Report the phishing site / sender to the hosting provider or the impersonated brand's abuse team."
+        },
+        {
+          "id": "mfa",
+          "text": "For anyone who entered credentials: make sure MFA is re-registered and no new MFA method was added by the attacker."
+        }
+      ]
+    },
+    {
+      "name": "Recover & close",
+      "steps": [
+        {
+          "id": "notify",
+          "text": "Tell the reporting user the outcome; if it was a campaign, warn the targeted team."
+        },
+        {
+          "id": "close",
+          "text": "Set the analyst verdict and attach the ticket export to the case."
+        }
+      ]
+    }
+  ]
+}

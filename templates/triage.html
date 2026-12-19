@@ -1,0 +1,109 @@
+{% extends "_layout.html" %}
+
+{% block title %}Alert Triage · OpenSightCTI{% endblock %}
+
+{% block content %}
+    <section class="query-panel" aria-label="Paste an alert">
+        <div class="panel-title">Alert Triage</div>
+        <form method="POST" action="/soc/triage">
+            <textarea name="text" class="extract-textarea" style="min-height: 170px;" spellcheck="false" required
+                      placeholder="Paste anything: a SIEM or EDR alert, log lines, a firewall/proxy export, email headers and body, a ticket…">{{ text }}</textarea>
+            <div class="form-row" style="margin-top: 10px; align-items: center;">
+                <input type="text" name="ignore_domains" value="{{ ignore_domains }}" style="max-width: 420px; height: 36px;"
+                       placeholder="Your organisation's domains to ignore (optional), e.g. acme.com, acme.local" aria-label="Domains to ignore">
+                <button type="submit" class="btn-primary">Triage</button>
+            </div>
+        </form>
+        <div class="query-hint">
+            Nothing you paste is stored. The first pass is instant and free: it uses local blocklists, earlier lookups and collected
+            threat reports. Live sources (VirusTotal, OTX, abuse.ch…) are only queried when you click <strong>Enrich</strong>.
+        </div>
+    </section>
+
+    {% if t %}
+        {% set lvl = t.headline[0] %}
+        <section class="triage-headline verdict-header verdict-{{ lvl }}" aria-live="polite" data-behaviour="{{ t.behaviour_text }}">
+            <div class="verdict-score {{ lvl }}" style="width: auto; padding: 0 16px;">
+                <span class="verdict-label" style="margin: 0; font-size: 0.8rem;" id="headline-level">{{ lvl }}</span>
+            </div>
+            <div class="verdict-main">
+                <div class="ioc-eyebrow">Alert assessment · {{ t.rows | length }} indicator{{ '' if t.rows | length == 1 else 's' }}{% if t.cves %} · {{ t.cves | length }} CVE{{ '' if t.cves | length == 1 else 's' }}{% endif %}</div>
+                <div class="triage-headline-text" id="headline-text">{{ t.headline[1] }}</div>
+                <div class="verdict-pills">
+                    {% for level in ['MALICIOUS', 'SUSPICIOUS', 'UNKNOWN', 'CLEAN'] %}
+                        <span class="pill {{ level }}"><span data-count="{{ level }}">{{ t.counts[level] }}</span>&nbsp;{{ level | lower }}</span>
+                    {% endfor %}
+                    {% if t.victims %}<span class="meta-chip text-warn" title="Named as a victim by a hacktivist/extortion channel">{{ t.victims }} named as victim</span>{% endif %}
+                    {% if t.hidden %}<span class="meta-chip text-warn" title="Found only after decoding encoded content">{{ t.hidden }} hidden in encoded content</span>{% endif %}
+                    {% if t.decoded.behaviours %}<span class="meta-chip text-warn" title="Attacker techniques seen in the commands">{{ t.decoded.behaviours | length }} ATT&amp;CK behaviour{{ '' if t.decoded.behaviours | length == 1 else 's' }}</span>{% endif %}
+                    {% if t.noise %}<span class="meta-chip" title="Cleared without a lookup: the provider's own service IPs (Google, Microsoft 365, GitHub...) or top-10,000 sites, unless a blocklist says otherwise">{{ t.noise }} known infrastructure</span>{% endif %}
+                    {% if t.internal %}<span class="meta-chip" title="Private / internal addresses are not looked up">{{ t.internal }} internal ignored</span>{% endif %}
+                </div>
+            </div>
+        </section>
+
+        {% if t.errors %}<div class="notice-banner" style="margin-top: 12px;">{{ t.errors | join(' · ') }}</div>{% endif %}
+
+        <main class="workbench-card">
+            {% include "_triage_indicators.html" %}
+
+            {% if t.decoded.layers or t.decoded.behaviours %}
+                {% set d = t.decoded %}
+                {% include "_decoded.html" %}
+            {% endif %}
+
+            {% if t.cves %}
+                <section class="card-section">
+                    <h2 class="section-heading" data-nav="CVEs">Vulnerabilities mentioned</h2>
+                    <div class="table-wrap">
+                        <table>
+                            <thead><tr><th>Priority</th><th>CVE</th><th>CISA KEV</th><th>EPSS (30-day)</th><th>Public exploit</th></tr></thead>
+                            <tbody>
+                                {% for c in t.cves %}
+                                <tr>
+                                    <td><span class="pill {{ c.level }}">{{ c.priority }}</span></td>
+                                    <td><a class="related-link sync-value-mono" href="/cve/{{ c.cve }}" data-inspect="CVE intelligence">{{ c.cve }}</a></td>
+                                    <td>{% if c.kev %}<span class="kev-badge {{ 'ransom' if c.kev.ransomware }}">KEV{{ ' · RANSOMWARE' if c.kev.ransomware }}</span>
+                                        <div class="text-muted collector-desc">added {{ c.kev.date_added }}</div>{% else %}<span class="text-muted">no</span>{% endif %}</td>
+                                    <td class="sync-value-mono {{ 'text-warn' if c.epss is not none and c.epss >= 0.1 }}">{% if c.epss is not none %}{{ '%.1f' | format(c.epss * 100) }}%{% else %}<span class="text-muted">n/a</span>{% endif %}</td>
+                                    <td>{{ c.maturity }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            {% endif %}
+            {% include "_playbook_panel.html" %}
+            {% include "_export_panel.html" %}
+        </main>
+    {% else %}
+        <section class="welcome" style="margin-top: 0;">
+            <div class="welcome-grid">
+                <div class="welcome-card">
+                    <span class="welcome-icon wi-blue" aria-hidden="true">1</span>
+                    <span class="welcome-card-title">Paste the alert</span>
+                    <span class="welcome-card-desc">Any format: JSON from the SIEM, raw log lines, a proxy export, an email with headers. Defanged values are fine.</span>
+                </div>
+                <div class="welcome-card">
+                    <span class="welcome-icon wi-amber" aria-hidden="true">2</span>
+                    <span class="welcome-card-title">Read the instant verdicts</span>
+                    <span class="welcome-card-desc">Each indicator is checked against local blocklists, earlier lookups and collected threat reports, worst first, with the reason.</span>
+                </div>
+                <div class="welcome-card">
+                    <span class="welcome-icon wi-green" aria-hidden="true">3</span>
+                    <span class="welcome-card-title">Enrich what's unknown</span>
+                    <span class="welcome-card-desc">One click runs the full live lookup on the rest. Copy the results into your ticket when you're done.</span>
+                </div>
+            </div>
+        </section>
+    {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/sections.js') }}"></script>
+<script src="{{ url_for('static', filename='js/triage.js') }}"></script>
+<script src="{{ url_for('static', filename='js/ai_privacy.js') }}"></script>
+<script src="{{ url_for('static', filename='js/export.js') }}"></script>
+<script src="{{ url_for('static', filename='js/playbook.js') }}"></script>
+{% endblock %}
