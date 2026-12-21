@@ -42,6 +42,8 @@ def kev_catalog_size() -> int:
 def refresh_kev_if_stale(force: bool = False):
     """Download the KEV catalog if it's older than a day (or always, if force). Returns an error
     string or None. On failure the previous (stale) copy keeps being used."""
+    if net.connectivity.is_offline():
+        return net.connectivity.MESSAGE if force else None
     with _kev_lock:
         now = time.time()
         with connect() as conn:
@@ -90,6 +92,7 @@ def _kev_lookup(cves):
 def get_epss(cves):
     """Return ({cve: {"epss", "percentile"}}, error). Serves cached scores, fetches the rest in batches."""
     now = time.time()
+    offline = net.connectivity.is_offline()
     scores, error = {}, None
     with connect() as conn:
         rows = conn.execute(
@@ -98,10 +101,12 @@ def get_epss(cves):
             cves,
         ).fetchall()
     for cve, epss, pct, fetched_at in rows:
-        if now - fetched_at < EPSS_TTL_SECONDS:
+        if offline or now - fetched_at < EPSS_TTL_SECONDS:   # offline: an older score beats none
             scores[cve] = {"epss": epss, "percentile": pct}
 
     missing = [c for c in cves if c not in scores]
+    if offline:
+        return scores, "EPSS score not saved yet (offline mode)" if missing else None
     for i in range(0, len(missing), EPSS_BATCH):
         batch = missing[i:i + EPSS_BATCH]
         try:

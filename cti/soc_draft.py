@@ -16,7 +16,7 @@ import re
 import time
 from datetime import datetime, timezone
 
-from . import ai_report
+from . import ai_report, connectivity
 from .export import select, clean_asset, _account, _short_host
 from .extract import defang, extract_iocs
 from .net import redact
@@ -345,6 +345,8 @@ def draft(ctx, send=False):
                 "sent": None, "removed": removed}
     if not send:
         return {"ok": True, "preview": payload, "removed": removed}
+    if connectivity.is_offline():
+        return {"ok": False, "error": connectivity.MESSAGE}
     if not ai_report.GENAI_AVAILABLE:
         return {"ok": False, "error": "The google-genai package is not installed (pip install google-genai)."}
     if not GEMINI_API_KEY:
@@ -489,6 +491,8 @@ def suggest(ctx, send=False):
         return {"ok": False, "error": "Load a playbook first."}
     if not send:
         return {"ok": True, "preview": payload, "removed": removed}
+    if connectivity.is_offline():
+        return {"ok": False, "error": connectivity.MESSAGE}
     if not ai_report.GENAI_AVAILABLE:
         return {"ok": False, "error": "The google-genai package is not installed (pip install google-genai)."}
     if not GEMINI_API_KEY:

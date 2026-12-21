@@ -45,7 +45,7 @@
         </label>
         <div class="export-actions">
             <button type="button" class="btn-primary" id="exp-build" onclick="buildExport()">Build ticket &amp; exports</button>
-            <button type="button" class="btn-secondary" id="exp-draft" onclick="previewDraft()">Draft with Gemini</button>
+            <button type="button" class="btn-secondary" id="exp-draft" data-needs="internet gemini" onclick="previewDraft()">Draft with Gemini</button>
             <span class="query-hint" id="exp-status" style="margin: 0;"></span>
         </div>
         <div class="ai-preview export-wide" id="exp-ai-preview" hidden>
@@ -56,7 +56,7 @@
                 <textarea id="exp-ai-findings" class="export-text ai-edit" spellcheck="false"></textarea>
             </div>
             <div class="row-actions">
-                <button type="button" class="btn-primary" id="exp-ai-send" onclick="sendDraft()">Send to Gemini</button>
+                <button type="button" class="btn-primary" id="exp-ai-send" data-needs="internet gemini" onclick="sendDraft()">Send to Gemini</button>
                 <button type="button" class="btn-secondary" onclick="document.getElementById('exp-ai-preview').hidden = true">Cancel</button>
             </div>
         </div>

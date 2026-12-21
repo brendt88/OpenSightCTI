@@ -200,7 +200,8 @@ def compute_risk_score(report: dict) -> dict:
     elif score >= MEDIUM_THRESHOLD:
         level = "SUSPICIOUS"
     else:
-        level = "CLEAN"
+        # Offline only the blocklists were checked: finding little there is not a clean bill of health
+        level = "UNKNOWN" if report.get("offline") else "CLEAN"
 
     note = None
     if positive and benign:

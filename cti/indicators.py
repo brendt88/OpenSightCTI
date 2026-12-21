@@ -4,6 +4,7 @@ import socket
 import ipaddress
 from urllib.parse import urlparse
 
+from . import connectivity
 from .config import DOMAIN_REGEX, HASH_REGEX
 
 
@@ -55,7 +56,7 @@ def classify_and_validate_ioc(raw_input: str):
 
 
 def resolve_hostname_to_ip(hostname: str):
-    if not hostname:
+    if not hostname or connectivity.is_offline():   # a DNS lookup is also traffic
         return None
     try:
         ip_str = socket.gethostbyname(hostname)

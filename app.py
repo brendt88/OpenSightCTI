@@ -10,15 +10,15 @@ from flask_limiter.errors import RateLimitExceeded
 
 from cti.config import VT_LIMIT, DAILY_QUOTA_LIMIT
 from cti.db import (
-    init_db, get_cached_report, save_cached_report, get_daily_usage_count, get_intel_profile, bulk_observable_status,
+    init_db, save_cached_report, get_daily_usage_count, get_intel_profile, bulk_observable_status,
 )
 from cti.extract import extract_iocs
-from cti.feeds import match_many, describe as describe_feed_match, feed_counts
+from cti.feeds import match_many, describe as describe_feed_match, feed_counts, local_coverage
 from cti.indicators import classify_and_validate_ioc
-from cti.enrichment import fetch_report, backfill_intel_from_cache
+from cti.enrichment import fetch_report, saved_report, backfill_intel_from_cache
 from cti.ai_report import CTI_REPORT_TEMPLATES, generate_gemini_cti_report
 from cti.scoring import compute_risk_score
-from cti import scheduler, rss, library, github, telegram, bluesky, triage, decoder, emailcheck
+from cti import connectivity, scheduler, rss, library, github, telegram, bluesky, triage, decoder, emailcheck
 from cti import export as soc_export
 from cti import soc_draft
 from cti import playbooks as soc_playbooks
@@ -37,7 +37,66 @@ limiter = Limiter(get_remote_address, app=app, storage_uri="memory://")
 # --- TEMPLATE HELPERS ---
 @app.context_processor
 def inject_globals():
-    return {"daily_used": get_daily_usage_count(), "daily_limit": DAILY_QUOTA_LIMIT}
+    return {"daily_used": get_daily_usage_count(), "daily_limit": DAILY_QUOTA_LIMIT, "connection": connection_status}
+
+
+FRESHNESS = [   # what offline results depend on: (label, collectors); the oldest one counts
+    ("Blocklists", ("feodo", "openphish", "tor_exits", "spamhaus_drop", "threatfox_export", "urlhaus_export", "bazaar_export")),
+    ("Cloud and VPN ranges", ("noise_ranges",)),
+    ("Exploited CVEs (CISA)", ("cisa_kev",)),
+    ("Articles and posts", ("rss",)),
+]
+
+
+def connection_status() -> dict:
+    """For the Online/Offline control in the header. Called only by the page layout."""
+    fresh = []
+    for label, names in FRESHNESS:
+        states = [collector_store.get_state(n) for n in names if n in COLLECTORS and COLLECTORS[n].is_configured()]
+        states = [s for s in states if s.get("enabled")]
+        times = [s.get("last_success") for s in states]
+        oldest = min(times) if times and all(times) else None
+        fresh.append({"label": label, "at": oldest, "missing": sum(1 for t in times if not t), "total": len(times),
+                      "old": oldest is not None and time.time() - oldest > 3 * 86400})
+    return {"offline": connectivity.is_offline(), "trouble": connectivity.trouble(), "fresh": fresh,
+            "gemini": connectivity.gemini_ready(), "missing_keys": connectivity.missing_keys()}
+
+
+# --- ONLINE / OFFLINE ---
+@app.route("/connection", methods=["POST"])
+def set_connection():
+    if request.headers.get("Sec-Fetch-Site") == "cross-site":   # another website must not flip the switch
+        abort(403)
+    mode = request.form.get("mode")
+    if mode not in ("online", "offline"):
+        abort(400)
+    connectivity.set_offline(mode == "offline")
+    if mode == "online":
+        scheduler.wake()
+    return jsonify(offline=mode == "offline")
+
+
+# Pages that only start a collection or fetch something new. The buttons are greyed out offline; this catches
+# an old tab or a script, before anything is queued. (net.guard() still refuses the traffic itself.)
+FETCH_ENDPOINTS = {"sources_rss_add", "sources_github_add", "sources_telegram_add", "sources_bluesky_add",
+                   "sources_telegram_check_all", "sources_bluesky_check_all"}
+ACTION_ENDPOINTS = {"sources_rss_action", "sources_github_action", "sources_telegram_action", "sources_bluesky_action"}
+
+
+@app.before_request
+def refuse_offline_fetches():
+    if request.method != "POST" or not connectivity.is_offline():
+        return None
+    ep = request.endpoint
+    if ep == "triage_enrich":
+        return connectivity.MESSAGE, 409
+    if ep == "collectors_run":
+        c = COLLECTORS.get(request.form.get("name", "all"))
+        return None if c and not c.network else redirect(url_for("collectors_page", notice=connectivity.MESSAGE))
+    if ep in FETCH_ENDPOINTS or (ep in ACTION_ENDPOINTS and request.view_args.get("action") == "check") \
+            or (ep in ("sources_telegram_suggestion", "sources_bluesky_suggestion") and request.form.get("action") != "dismiss"):
+        return redirect(url_for("sources_page", notice=connectivity.MESSAGE))
+    return None
 
 
 def _duration(seconds: float) -> str:
@@ -87,6 +146,10 @@ def render_dashboard(active_page, status=200, **kw):
     if ctx["report"]:
         _annotate_exploits(ctx["report"])
     ctx["risk"] = compute_risk_score(ctx["report"]) if ctx["report"] else None
+    r = ctx["report"]
+    if r and (r.get("offline") or r.get("stale")):   # no fresh live answers: show what the saved lists cover, with dates
+        ctx["local_lists"] = local_coverage(r["ioc_type"].split(" ")[0].lower(),
+                                            ((r.get("sources") or {}).get("blocklists") or {}).get("matches", []))
     return render_template("dashboard.html", **ctx), status
 
 
@@ -125,7 +188,7 @@ def index():
             if request.method == "POST":
                 report, error, g.made_live_vt_call = fetch_report(ioc_type, clean_ioc)
             else:  # GET: show cached data only, never spend quota
-                report = get_cached_report(f"{ioc_type}:{clean_ioc}")
+                report = saved_report(ioc_type, clean_ioc)
             if report:
                 intel = get_intel_profile(ioc_type, clean_ioc)
 
@@ -158,7 +221,7 @@ def report_page():
             if request.method == "POST":
                 report, error, g.made_live_vt_call = fetch_report(ioc_type, clean_ioc)
             else:
-                report = get_cached_report(cache_key)
+                report = saved_report(ioc_type, clean_ioc)
                 if report is None:
                     error = "No cached data for this indicator yet. Run a Quick Lookup first, or click Generate CTI Draft."
 
@@ -702,9 +765,9 @@ def library_page():
     return render_template(
         "library.html", active_page="library", rows=rows, total=total, info=info, q=q, source=source,
         iocs_only=iocs_only, page=page, pages=(total + library.PAGE_SIZE - 1) // library.PAGE_SIZE,
-        lang=lang, languages=[(code, LANG_NAMES.get(code, code), n) for code, n in library.languages_with_counts()],
+        lang=lang,
         lang_names=LANG_NAMES,
-        sources=[(s, labels.get(s, s), n) for s, n in library.sources_with_counts()], labels=labels,
+        labels=labels,
     )
 
 

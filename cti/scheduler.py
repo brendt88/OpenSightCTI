@@ -11,12 +11,14 @@ import threading
 import time
 import traceback
 
+from . import connectivity
 from .collectors import REGISTRY, CollectorContext
 from .collectors import store
 from .net import redact
 
 STARTUP_DELAY_SECONDS = 5   # let the web UI come up first; catch-up never slows startup
 TICK_SECONDS = 60
+OFFLINE_STOP = "Stopped: offline mode was switched on. Continues when you are back online."
 
 _lock = threading.Lock()
 _wake = threading.Event()
@@ -45,6 +47,11 @@ def trigger(name: str = None):
     start()
 
 
+def wake():
+    """Back online: catch up on overdue collectors now instead of at the next tick."""
+    _wake.set()
+
+
 def current() -> str:
     return _current
 
@@ -67,6 +74,8 @@ def _loop():
             _requested.clear()
         # Heavy downloads go last so they never delay quick collectors during catch-up
         for collector in sorted(REGISTRY.values(), key=lambda c: c.heavy):
+            if collector.network and connectivity.is_offline():
+                continue   # still due: runs once the user is back online
             forced = "*" in requested or collector.name in requested
             state = store.get_state(collector.name)
             if not forced and (not state.get("enabled") or not store.is_due(collector, state)):
@@ -89,9 +98,15 @@ def run_collector(collector):
         message = collector.run(ctx) or f"{ctx.items} new item(s)"
         if not ctx.time_left():
             message += " (time budget reached; will continue next run)"
+        if collector.network and connectivity.is_offline():
+            store.mark_finished(collector.name, run_id, "interrupted", ctx.items, OFFLINE_STOP)
+            return
         store.mark_finished(collector.name, run_id, "ok", ctx.items, message)
         print(f"[scheduler] {collector.name}: ok in {time.perf_counter() - t0:.1f}s, {message}")
     except Exception as exc:
+        if collector.network and connectivity.is_offline():
+            store.mark_finished(collector.name, run_id, "interrupted", ctx.items, OFFLINE_STOP)
+            return
         message = redact(f"{type(exc).__name__}: {exc}")[:500]
         store.mark_finished(collector.name, run_id, "error", ctx.items, message)
         print(f"[scheduler] {collector.name}: FAILED in {time.perf_counter() - t0:.1f}s, {message}")

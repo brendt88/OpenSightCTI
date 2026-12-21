@@ -14,7 +14,7 @@
     <div id="pb-body"></div>
     <div class="pb-ai">
         <div class="pb-ai-bar">
-            <button type="button" class="btn-secondary" id="pb-ai-btn" onclick="previewSuggest()">Suggest extra steps (Gemini)</button>
+            <button type="button" class="btn-secondary" id="pb-ai-btn" data-needs="internet gemini" onclick="previewSuggest()">Suggest extra steps (Gemini)</button>
             <span class="query-hint" id="pb-ai-status" style="margin: 0;">Optional, if the checklist is too general for this case. You see what would be sent before anything leaves this machine.</span>
         </div>
         <div class="pb-ai-preview" id="pb-ai-preview" hidden>
@@ -29,7 +29,7 @@
                 <textarea id="pb-ai-findings" class="export-text ai-edit ai-edit-small" spellcheck="false"></textarea>
             </div>
             <div class="row-actions">
-                <button type="button" class="btn-primary" id="pb-ai-send" onclick="sendSuggest()">Send to Gemini</button>
+                <button type="button" class="btn-primary" id="pb-ai-send" data-needs="internet gemini" onclick="sendSuggest()">Send to Gemini</button>
                 <button type="button" class="btn-secondary" onclick="document.getElementById('pb-ai-preview').hidden = true">Cancel</button>
             </div>
         </div>

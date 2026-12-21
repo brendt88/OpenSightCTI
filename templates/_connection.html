@@ -1,0 +1,36 @@
+{# Online / Offline control in the header. `conn` is app.connection_status(). Script: static/js/connection.js #}
+<details class="conn" id="conn">
+    <summary class="conn-pill" title="Choose whether the app may use the internet">
+        <span class="conn-dot" aria-hidden="true"></span><span id="conn-label">{{ 'Offline' if conn.offline else 'Online' }}</span>
+    </summary>
+    <div class="conn-panel">
+        <div class="conn-switch" role="group" aria-label="Internet use">
+            <button type="button" data-conn="online" aria-pressed="{{ 'false' if conn.offline else 'true' }}" onclick="setConnection('online')">Online</button>
+            <button type="button" data-conn="offline" aria-pressed="{{ 'true' if conn.offline else 'false' }}" onclick="setConnection('offline')">Offline</button>
+        </div>
+        <p class="conn-text only-online">Live lookups, collection and Gemini are available. Alerts and emails you paste are still checked on this computer first.</p>
+        <p class="conn-text only-offline">The app sends nothing to the internet. Decoder, triage, exports, playbooks, Bulk Extract and the Library work from saved data. Buttons that need the internet are greyed out.</p>
+        <p class="conn-text conn-error" id="conn-error" role="alert" hidden></p>
+
+        <div class="conn-head">Saved data, last updated</div>
+        <dl class="conn-list">
+            {% for f in conn.fresh %}
+                <div><dt>{{ f.label }}</dt>
+                    <dd{% if f.old or not f.at %} class="text-warn"{% endif %}>
+                        {%- if f.at %}{{ f.at | ago }}
+                        {%- elif not f.total %}switched off
+                        {%- elif f.missing == f.total %}not downloaded yet
+                        {%- else %}{{ f.missing }} of {{ f.total }} not downloaded yet{% endif -%}
+                    </dd></div>
+            {% endfor %}
+        </dl>
+
+        {% if conn.missing_keys %}
+            <div class="conn-head">Free keys you have not added</div>
+            <ul class="conn-keys">
+                {% for label, use in conn.missing_keys %}<li><strong>{{ label }}</strong>: {{ use }}</li>{% endfor %}
+            </ul>
+            <p class="conn-text">Optional. Add them to the .env file and restart the app.</p>
+        {% endif %}
+    </div>
+</details>

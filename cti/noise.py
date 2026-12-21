@@ -385,7 +385,7 @@ def domain_age(domain: str, network: bool = False):
         fresh = time.time() - checked < (AGE_ERROR_RETRY_SECONDS if error else AGE_CACHE_SECONDS)
         if fresh or not network:
             return _describe({"domain": reg, "created": created, "registrar": registrar, "error": error})
-    if not network:
+    if not network or net.connectivity.is_offline():   # offline: don't record a failure, just stay unknown
         return None
     created = registrar = error = None
     try:

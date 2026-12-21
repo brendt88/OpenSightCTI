@@ -45,7 +45,7 @@
                         <div class="row-actions">
                             <form method="POST" action="/collectors/run">
                                 <input type="hidden" name="name" value="{{ r.c.name }}">
-                                <button type="submit" class="btn-secondary" {% if r.running or not r.configured %}disabled{% endif %}>Run now</button>
+                                <button type="submit" class="btn-secondary" {% if r.c.network %}data-needs="internet"{% endif %} {% if r.running or not r.configured %}disabled{% endif %}>Run now</button>
                             </form>
                             <form method="POST" action="/collectors/toggle">
                                 <input type="hidden" name="name" value="{{ r.c.name }}">
@@ -83,7 +83,7 @@
                 </span>
                 <form method="POST" action="/collectors/run">
                     <input type="hidden" name="name" value="all">
-                    <button type="submit" class="btn-primary" style="height: 34px;" {% if busy %}disabled{% endif %}>
+                    <button type="submit" class="btn-primary" data-needs="internet" style="height: 34px;" {% if busy %}disabled{% endif %}>
                         {{ 'Collecting…' if busy else 'Collect all now' }}
                     </button>
                 </form>

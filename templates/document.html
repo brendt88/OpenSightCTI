@@ -1,5 +1,7 @@
 {% extends "_layout.html" %}
 
+{% from "_source_badge.html" import source_badge %}
+
 {% block title %}{{ doc.title or 'Article' }} · Library{% endblock %}
 
 {% block content %}
@@ -7,7 +9,7 @@
         <div class="workbench-header">
             <div style="min-width: 0;">
                 <div class="ioc-eyebrow">
-                    <a class="related-link" href="/library">Library</a> ·
+                    <a class="related-link" href="/library">Library</a> · {{ source_badge(doc.source) }}
                     <a class="related-link" href="/library?source={{ doc.source | urlencode }}">{{ source_label }}</a>
                     · {{ (doc.published_at or '')[:10] or (doc.fetched_at | utc) }}
                     {% if doc.author %}· {{ doc.author }}{% endif %}
@@ -16,7 +18,7 @@
                 <div class="collector-desc">
                     Collected {{ doc.fetched_at | ago }}
                     · {{ "{:,}".format((doc.content or '') | length) }} characters
-                    · {{ 'full article page' if doc.extra.full_text else 'text from the feed' }}
+                    · {% if doc.source.startswith('github:') %}file from a GitHub repository{% elif doc.source.startswith(('telegram:', 'bluesky:')) %}social media post{% else %}{{ 'full article page' if doc.extra.full_text else 'text from the feed' }}{% endif %}
                 </div>
             </div>
             <div class="header-actions">

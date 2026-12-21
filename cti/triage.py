@@ -220,11 +220,22 @@ def row_for(ioc_type, value, *, report=None, listed=None, memory=None, count=1, 
     reasons, basis = [], None
     level = "UNKNOWN"
     score = None
+    old_note = None
+
+    if report and report.get("stale"):
+        # Offline with a lookup older than 24 h. Old bad news still counts; old good news is not proof, and a
+        # blocklist that lists the indicator today beats it, so those fall through to the local evidence.
+        old = compute_risk_score(report)["level"]
+        listed_bad = any(m.get("verdict") == "MALICIOUS" for m in listed)
+        if old != "MALICIOUS" and (old != "SUSPICIOUS" or listed_bad):
+            old_note = f"Lookup from {report['cached_time'][:10]} said {old.lower()}, but it is over a day old: look it up again when online"
+            report = None
 
     if report:
         risk = compute_risk_score(report)
         level, score = risk["level"], risk["score"]
-        basis = ("Full lookup, cached " + report["cached_time"]) if report.get("from_cache") else "Full lookup, just now"
+        basis = f"Older lookup from {report['cached_time']} (offline: may be out of date)" if report.get("stale") else \
+            ("Full lookup, cached " + report["cached_time"]) if report.get("from_cache") else "Full lookup, just now"
         pos = sorted((f for f in risk["factors"] if f["points"] > 0), key=lambda f: -f["points"])
         neg = sorted((f for f in risk["factors"] if f["points"] < 0), key=lambda f: f["points"])
         # Lead with the evidence that decided the verdict, then show one piece pointing the other way,
@@ -258,7 +269,7 @@ def row_for(ioc_type, value, *, report=None, listed=None, memory=None, count=1, 
         if level == "UNKNOWN":
             basis = "Not in local intelligence" if not memory else "Local intelligence"
 
-    context = []
+    context = [old_note] if old_note else []
     if memory.get("claimed_target"):
         context.append(f"Named as a VICTIM by {_names(memory['claimed_target'])}: if this is yours, check for "
                        f"DDoS, defacement or a leak")
@@ -273,7 +284,7 @@ def row_for(ioc_type, value, *, report=None, listed=None, memory=None, count=1, 
         "type": ioc_type, "type_label": TYPE_LABELS.get(ioc_type, ioc_type), "value": value,
         "defanged": defanged or value, "count": count,
         "level": level, "score": score, "basis": basis, "reasons": reasons, "context": context,
-        "enriched": bool(report), "victim": bool(memory.get("claimed_target")),
+        "enriched": bool(report) and not report.get("stale"), "victim": bool(memory.get("claimed_target")),
         "seen_in": len(seen_sources), "latest": memory.get("latest"),
         "rank": (LEVEL_RANK.get(level, 2), -(score or 0), 0 if reasons else 1, -len(seen_sources), -count),
     }

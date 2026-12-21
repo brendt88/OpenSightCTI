@@ -44,6 +44,7 @@ class HousekeepingCollector(Collector):
     label = "Housekeeping"
     description = ("Applies the retention policy: deletes raw collected posts/articles older than the "
                    "retention window (extracted indicators and sightings are kept) and trims run history.")
+    network = False
     interval_seconds = 86400
     system = True
 

@@ -96,6 +96,9 @@
                             <tr><td>Date</td><td class="mono">{{ i.date or '—' }}</td></tr>
                             <tr><td>Message-ID</td><td class="mono">{{ i.message_id or '—' }}</td></tr>
                             {% if i.mailer %}<tr><td>Sent with</td><td class="mono">{{ i.mailer }}</td></tr>{% endif %}
+                            {% if r.age_skipped %}
+                                <tr><td>Domain age</td><td class="text-warn">Not checked: offline mode was on. A brand-new sender domain is a strong phishing sign, so analyse the email again when online.</td></tr>
+                            {% endif %}
                             {% for a in r.ages %}
                                 <tr><td>{{ a.label }} age</td><td><span class="mono">{{ a.domain }}</span>:
                                     {% if a.created %}<span class="{{ 'text-warn' if a.recent }}">registered {{ a.created }}

@@ -14,6 +14,12 @@ async function enrichRow(btn) {
         btn.textContent = 'Enrich';
         return 'limited';
     }
+    if (resp.status === 409) {   // offline mode was switched on (perhaps in another tab)
+        btn.disabled = false;
+        btn.textContent = 'Enrich';
+        btn.title = await resp.text();
+        return 'offline';
+    }
     if (!resp.ok) {
         btn.disabled = false;
         btn.textContent = 'Retry';
@@ -38,7 +44,7 @@ async function enrichAll() {
     allBtn.disabled = true;
     stopBtn.hidden = false;
     const rows = [...document.querySelectorAll('tr.triage-row.triage-UNKNOWN[data-enriched="0"]')].slice(0, 20);
-    let done = 0;
+    let done = 0, wentOffline = false;
     for (const tr of rows) {
         if (stopRequested) break;
         const btn = tr.querySelector('.triage-enrich');
@@ -52,9 +58,10 @@ async function enrichAll() {
             }
             if (!stopRequested) result = await enrichRow(btn);
         }
+        if (result === 'offline') { wentOffline = true; break; }
         if (result === 'ok') done += 1;
     }
-    status.textContent = stopRequested ? `Stopped after ${done} lookup(s).` : `Done: ${done} lookup(s).`;
+    status.textContent = wentOffline ? `Stopped after ${done} lookup(s): offline mode is on.` : stopRequested ? `Stopped after ${done} lookup(s).` : `Done: ${done} lookup(s).`;
     stopBtn.hidden = true;
     const left = document.querySelectorAll('tr.triage-row.triage-UNKNOWN[data-enriched="0"]').length;
     allBtn.disabled = left === 0;

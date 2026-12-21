@@ -1,5 +1,7 @@
 {% extends "_layout.html" %}
 
+{% from "_source_badge.html" import source_badge, SOURCE_KINDS %}
+
 {% block title %}Library · OpenSightCTI{% endblock %}
 
 {% macro page_link(p, text) -%}
@@ -15,18 +17,8 @@
                            placeholder="Search articles: words, &quot;exact phrase&quot;, OR / NOT, or paste an indicator (IP, domain, URL, hash)"
                            aria-label="Search">
                 </div>
-                <select name="source" aria-label="Source" class="library-select">
-                    <option value="">All sources</option>
-                    {% for s, label, n in sources %}
-                        <option value="{{ s }}" {% if s == source %}selected{% endif %}>{{ label }} ({{ n }})</option>
-                    {% endfor %}
-                </select>
-                <select name="lang" aria-label="Language" class="library-select" style="max-width: 150px;">
-                    <option value="">All languages</option>
-                    {% for code, name, n in languages %}
-                        <option value="{{ code }}" {% if code == lang %}selected{% endif %}>{{ name }} ({{ n }})</option>
-                    {% endfor %}
-                </select>
+                {% if source %}<input type="hidden" name="source" value="{{ source }}">{% endif %}
+                <label class="collector-desc check-label" title="Hide posts in other languages (mostly Bluesky and Telegram)"><input type="checkbox" name="lang" value="en" {% if lang == 'en' %}checked{% endif %}> English only</label>
                 <label class="collector-desc check-label"><input type="checkbox" name="iocs" value="1" {% if iocs_only %}checked{% endif %}> with indicators</label>
                 <button type="submit" class="btn-primary">Search</button>
             </div>
@@ -34,6 +26,7 @@
         <div class="query-hint">
             Everything here was collected by the platform (manage the list on <a class="related-link" href="/sources">Sources</a>).
             Searching for an indicator also finds articles where the author defanged it (1.2.3[.]4).
+            Click a source's name in the results to see only that source.
         </div>
     </section>
 
@@ -41,12 +34,12 @@
         <div class="workbench-header">
             <div>
                 <div class="ioc-eyebrow">
-                    {% if info.mode == 'indicator' %}Articles mentioning {{ info.ioc.type }}
+                    {% if info.mode == 'indicator' %}Items mentioning {{ info.ioc.type }}
                     {% elif info.mode == 'text' %}Search results
                     {% else %}Latest collected{% endif %}
                 </div>
                 <div class="ioc-title" style="font-family: var(--font-sans);">
-                    {% if info.mode == 'indicator' %}<span class="sync-value-mono">{{ info.ioc.value }}</span> · {% endif %}{{ "{:,}".format(total) }} article{{ '' if total == 1 else 's' }}
+                    {% if info.mode == 'indicator' %}<span class="sync-value-mono">{{ info.ioc.value }}</span> · {% endif %}{{ "{:,}".format(total) }} result{{ '' if total == 1 else 's' }}
                 </div>
                 {% if info.error %}<div class="text-warn collector-desc">{{ info.error }}</div>{% endif %}
             </div>
@@ -58,6 +51,19 @@
         </div>
 
         <section class="card-section">
+            {% set kind_now = source.split(':')[0] if source else '' %}
+            {% if info.kinds or source %}
+                <nav class="kind-filter" aria-label="Filter by where it is from">
+                    {% set base = '/library?q=' ~ (q | urlencode) ~ '&lang=' ~ (lang | urlencode) ~ ('&iocs=1' if iocs_only else '') %}
+                    <a href="{{ base }}" {% if not source %}aria-current="true"{% endif %}>All {{ "{:,}".format(info.kinds.values() | sum) }}</a>
+                    {% for kind, kind_label in SOURCE_KINDS.items() if info.kinds.get(kind) or kind == kind_now %}
+                        <a href="{{ base }}&source={{ kind }}:*" class="src-{{ kind }}" {% if kind_now == kind %}aria-current="true"{% endif %}>{{ kind_label }} {{ "{:,}".format(info.kinds.get(kind, 0)) }}</a>
+                    {% endfor %}
+                    {% if source and not source.endswith(':*') %}
+                        <a href="{{ base }}&source={{ kind_now }}:*" class="kind-one" title="Stop showing only this source">Only {{ labels.get(source, source) }} ✕</a>
+                    {% endif %}
+                </nav>
+            {% endif %}
             {% for r in rows %}
                 <article class="doc-row">
                     <div class="doc-head">
@@ -65,7 +71,8 @@
                         {% if r.url %}<a class="related-link" href="{{ r.url }}" target="_blank" rel="noopener noreferrer" title="Open the original">↗</a>{% endif %}
                     </div>
                     <div class="doc-meta">
-                        <a class="sync-value-mono" href="/library?source={{ r.source | urlencode }}">{{ labels.get(r.source, r.source) }}</a>
+                        {{ source_badge(r.source) }}
+                        <a class="sync-value-mono" href="/library?q={{ q | urlencode }}&source={{ r.source | urlencode }}&lang={{ lang | urlencode }}{% if iocs_only %}&iocs=1{% endif %}" title="Show only this source">{{ labels.get(r.source, r.source) }}</a>
                         <span class="text-muted">· {{ (r.published_at or '')[:10] or (r.fetched_at | utc) }}</span>
                         {% if r.author and not r.source.startswith(('telegram:', 'bluesky:')) %}<span class="text-muted">· {{ r.author }}</span>{% endif %}
                         {% if r.language and r.language not in ('en', 'und') %}<span class="tag tag-warn" title="Detected language">{{ lang_names.get(r.language, r.language) }}</span>{% endif %}

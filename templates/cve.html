@@ -21,6 +21,7 @@
     </div>
 {% endmacro %}
 
+{% from "_source_badge.html" import source_badge %}
 {% block content %}
 
     {% set ex = p.exploits %}
@@ -56,8 +57,8 @@
             </div>
             <div class="metric-cell">
                 <div class="metric-label">EPSS (30-day exploitation probability)</div>
-                <div class="metric-val mono {% if p.epss.epss is not none and p.epss.epss >= 0.1 %}text-warn{% endif %}">
-                    {% if p.epss.epss is not none %}{{ '%.1f' | format(p.epss.epss * 100) }}%
+                <div class="metric-val mono {% if p.epss.epss is number and p.epss.epss >= 0.1 %}text-warn{% endif %}">
+                    {% if p.epss.epss is number %}{{ '%.1f' | format(p.epss.epss * 100) }}%
                         <span class="text-muted" style="font-size: 0.75rem;">{{ '%.0f' | format(p.epss.percentile * 100) }}th pct</span>
                     {% else %}N/A{% endif %}
                 </div>
@@ -127,6 +128,7 @@
                         {% if m.url %}<a class="related-link" href="{{ m.url }}" target="_blank" rel="noopener noreferrer">↗</a>{% endif %}
                     </div>
                     <div class="doc-meta">
+                        {{ source_badge(m.source) }}
                         <a class="sync-value-mono" href="/library?source={{ m.source | urlencode }}">{{ labels.get(m.source, m.source) }}</a>
                         <span class="text-muted">· {{ (m.published_at or '')[:10] or (m.fetched_at | utc) }}</span>
                     </div>

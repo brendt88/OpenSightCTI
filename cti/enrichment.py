@@ -9,6 +9,7 @@ import ipaddress
 from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor
 
+from . import connectivity
 from .connectors import get_connector, extra_connectors
 from .correlation import correlate_intelligence
 from .db import connect, get_cached_report, save_cached_report, record_intel, observable_count
@@ -21,14 +22,29 @@ OTX = get_connector("otx")
 SHODAN = get_connector("shodan")
 
 
+def saved_report(ioc_type: str, clean_ioc: str):
+    """The cached lookup, or None. Never goes online. An old one (offline mode only) gets today's local
+    blocklist result, because that part can still be checked."""
+    report = get_cached_report(f"{ioc_type}:{clean_ioc}")
+    if report:
+        report.setdefault("ai_briefs", {})
+        report.setdefault("sources", {})
+        if report.get("stale"):
+            report["sources"]["blocklists"] = get_connector("blocklists").lookup(ioc_type, clean_ioc)
+            report["source_status"] = build_source_status(ioc_type, report)
+            report["source_views"] = build_source_views(report)
+    return report
+
+
 def fetch_report(ioc_type: str, clean_ioc: str):
     """Return (report, error, made_live_vt_call). Uses cache first; otherwise does live lookups."""
     cache_key = f"{ioc_type}:{clean_ioc}"
-    cached = get_cached_report(cache_key)
+    cached = saved_report(ioc_type, clean_ioc)
     if cached:
-        cached.setdefault("ai_briefs", {})
-        cached.setdefault("sources", {})
         return cached, None, False
+
+    if connectivity.is_offline():
+        return _offline_report(ioc_type, clean_ioc), None, False
 
     extras = extra_connectors(ioc_type)
 
@@ -123,9 +139,41 @@ def fetch_report(ioc_type: str, clean_ioc: str):
     }
     report["source_status"] = build_source_status(ioc_type, report)
     report["source_views"] = build_source_views(report)
+    live_answer = vt_data.get("available") or otx_data.get("available") or any(
+        r.get("available") for name, r in extra_results.items() if name != "blocklists")
+    if not live_answer:
+        # No live source answered (connection down): show the local result, but don't keep it for 24 h
+        report["offline"] = True
+        return report, None, made_vt_call
     save_cached_report(cache_key, report, log_vt_usage=made_vt_call)
     record_report_intel(ioc_type, clean_ioc, report)
     return report, None, made_vt_call
+
+
+def _offline_report(ioc_type: str, clean_ioc: str) -> dict:
+    """What the local blocklists know, with every live source marked offline. Never cached: a real lookup
+    must still happen once the user is back online."""
+    off = {"available": False, "error": "Not asked: offline mode is on.", "reason": "Not asked: offline mode is on.", "offline": True}
+    vt = _vt_placeholder("offline mode")
+    vt["offline"] = True
+    sources = {c.name: dict(off) for c in extra_connectors(ioc_type) if c.name != "blocklists"}
+    sources["blocklists"] = get_connector("blocklists").lookup(ioc_type, clean_ioc)
+    listed = [m["label"] for m in sources["blocklists"].get("matches", []) if m["verdict"] == "MALICIOUS"]
+    report = {
+        "ioc_type": f"HASH ({len(clean_ioc)*4}-BIT)" if ioc_type == "hash" else ioc_type.upper(),
+        "ioc_value": clean_ioc, "verdict": "UNKNOWN", "vt": vt, "otx": dict(off), "shodan": dict(off),
+        "whois": {"available": False, "registrar": "N/A", "creation_date": "N/A", "raw": ""},
+        "sources": sources, "ai_briefs": {}, "from_cache": False, "offline": True,
+        "correlation": {
+            "status": "OFFLINE: LOCAL DATA ONLY", "badge_class": "MALICIOUS" if listed else "UNKNOWN",
+            "summary": ("Listed in " + ", ".join(sorted(set(listed))) + ". " if listed else "Not on any downloaded blocklist. ")
+                       + "Live sources were not asked because offline mode is on" + ("." if listed else ", so this does not mean it is safe."),
+            "shared_tags": [], "geo_match": None,
+        },
+    }
+    report["source_status"] = build_source_status(ioc_type, report)
+    report["source_views"] = build_source_views(report)
+    return report
 
 
 def _vt_placeholder(error: str) -> dict:
@@ -145,6 +193,8 @@ def _status_entry(connector, result):
         entry.update(state="skipped", detail="No API key configured")
     elif result is None or result.get("not_applicable"):
         entry.update(state="na", detail=(result or {}).get("reason") or "Not applicable to this indicator type")
+    elif result.get("offline"):
+        entry.update(state="offline", detail="Not asked: offline mode is on")
     elif not result.get("available"):
         detail = result.get("error") or result.get("reason") or "Unavailable"
         entry.update(state="limited" if "rate limit" in detail.lower() or "cap" in detail.lower() else "error",

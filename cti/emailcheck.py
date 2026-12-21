@@ -400,6 +400,8 @@ def add_network_context(result, limit=4):
         if len(ages) >= limit:
             break
         age = noise.domain_age(domain, network=True)
+        if not age and noise.net.connectivity.is_offline():
+            result["age_skipped"] = True
         if not age:
             continue
         ages.append({**age, "label": label})

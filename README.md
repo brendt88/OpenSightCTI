@@ -26,6 +26,20 @@ already known when it turns up in an alert.
 
 ---
 
+### Online or offline, your choice
+
+One switch in the header decides whether the app may use the internet. **Offline**, it sends nothing: no lookups, DNS
+queries, downloads or AI calls.
+
+| Works offline | Uses saved data offline | Needs the internet |
+|---|---|---|
+| Decoder, Bulk Extract, ticket and query exports, playbooks | Alert Triage, Email Analyser, Quick Lookup, CVE pages, Library | Live enrichment, domain age checks, collection, Gemini |
+
+Buttons that need the internet, or a key you have not added, are greyed out and say why. The header shows how old the
+saved data is, and an old "clean" result is never presented as a current one in triage.
+
+---
+
 ## SOC mode
 
 | | |
@@ -144,6 +158,7 @@ sources are flagged in the UI and never removed automatically.
 
 - **Secrets stay in `.env`.** Every error message passes through a redaction filter, so keys never reach logs or the UI. The Bluesky session token lives in memory only.
 - **Pasted alerts and emails are never stored.** Uploaded `.eml` attachments are hashed in memory and never opened or saved.
+- **Offline mode is enforced, not cosmetic.** The block sits in the network layer that every request passes through, so nothing can leave even if a button were missed. It survives restarts.
 - **AI is opt-in and previewed.** Gemini is only called on an explicit click, after a preview of exactly what will be sent, which you can edit. Before sending, the affected host, user, internal IPs and host names, your organisation's domains and e-mail addresses, profile paths, `DOMAIN\user` accounts, link parameters and your notes are masked or withheld (an optional strict mode also hides file names, ID numbers and other host names). Anything you edit is masked again on send.
 - **AI output is checked.** Every indicator, CVE and ATT&CK ID in a draft is compared with the evidence, and anything new is flagged. Suggested playbook steps must quote the evidence they rely on, and a step that would block something the tool did not flag (such as the user's own sign-in IP) gets a warning.
 - **SSRF-safe fetching.** User-supplied feed URLs are fetched with every redirect hop re-checked to resolve only to public addresses, plus size caps and timeouts.
@@ -222,6 +237,7 @@ app.py                  Flask routes and page assembly
 cti/
   config.py             settings, rate limits (keys come from .env)
   net.py                rate-limited HTTP, SSRF-safe fetching, secret redaction
+  connectivity.py       online / offline switch, connection-trouble check, missing-key hints
   db.py                 SQLite schema, observables & sightings
   extract.py            IOC extraction + false-positive filtering
   scoring.py            explainable risk score
@@ -256,6 +272,7 @@ templates/  static/     UI (dark slate design system, left rail, omni-search, in
 - [x] **SOC mode:** alert triage, decoder, email analyser, noise checks
 - [x] **Exports:** ticket, KQL, SPL, Sigma, CSV, defanged lists
 - [x] **Response playbooks** with optional, evidence-checked AI suggestions
+- [x] **Online / offline switch** with data-age and missing-key hints
 - [ ] **Product exposure check:** vendor + product + version → affecting CVEs ranked by KEV / exploit / EPSS
 - [ ] **MITRE ATT&CK tagging** of collected reports
 - [ ] **Pivot graph, watchlists, case workspace**

@@ -123,6 +123,39 @@ def feed_counts() -> Dict[str, int]:
     return counts
 
 
+# Which indicator types each list can say something about (URLs are also checked by their host, and hosts by
+# the listed URLs they serve).
+FEED_COVERS = {
+    "threatfox_export": ("ip", "domain", "url", "hash"), "urlhaus_export": ("ip", "domain", "url"),
+    "bazaar_export": ("hash",), "feodo": ("ip", "url"), "openphish": ("ip", "domain", "url"),
+    "spamhaus_drop": ("ip",), "tor_exits": ("ip", "url"),
+}
+
+
+def local_coverage(ioc_type: str, matches: List[dict]) -> List[dict]:
+    """What the saved lists say about one indicator, and how old each list is. For results made without live
+    sources. result: listed | context (on the list, but no proof by itself) | clear | missing (never downloaded)."""
+    with connect() as conn:
+        updated = dict(conn.execute("SELECT name, last_success FROM collector_state").fetchall())
+    counts = feed_counts()
+    out = []
+    for feed, types in FEED_COVERS.items():
+        if ioc_type not in types:
+            continue
+        hits = [m for m in matches if m["feed"] == feed]
+        if any(m.get("is_evidence") and m.get("verdict") == "MALICIOUS" for m in hits):
+            result = "listed"
+        elif hits:
+            result = "context"
+        else:
+            result = "clear" if counts.get(feed) else "missing"
+        at = updated.get(feed)
+        note = "Tor exit node" if feed == "tor_exits" else "hosts listed URLs"
+        out.append({"note": note, "label": _info(feed)["label"].replace(" (local copy)", ""), "result": result, "at": at,
+                    "old": bool(at and time.time() - at > 3 * 86400), "detail": "; ".join(describe(m) for m in hits)})
+    return out
+
+
 # --- MATCHING ---
 def _info(feed):
     return FEED_INFO.get(feed, {"label": feed, "verdict": None, "points": 0, "what": "listed"})

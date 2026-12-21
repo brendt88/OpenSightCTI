@@ -5,7 +5,7 @@
         <div class="row-actions" style="align-items: center;">
             <span class="query-hint" id="enrich-status" style="margin: 0;"></span>
             {% if t.unknown %}
-                <button type="button" class="btn-primary" style="height: 32px;" id="enrich-all" onclick="enrichAll()"
+                <button type="button" class="btn-primary" style="height: 32px;" id="enrich-all" data-needs="internet" onclick="enrichAll()"
                         title="Live lookup for the UNKNOWN indicators (1 VirusTotal call each; pauses automatically at 4 per minute). Known ones can be enriched row by row.">
                     Enrich unknowns ({{ [t.unknown, 20] | min }}{% if t.unknown > 20 %} of {{ t.unknown }}{% endif %})
                 </button>

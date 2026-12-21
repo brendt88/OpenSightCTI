@@ -562,6 +562,9 @@ def bulk_observable_status(pairs):
 
 # --- REPORT CACHE & VT QUOTA ---
 def get_cached_report(ioc_key: str):
+    """The saved lookup if it is under 24 h old. In offline mode older ones are returned too, marked "stale":
+    nothing newer can be fetched, so they must be shown with their date rather than thrown away."""
+    from .connectivity import is_offline
     now = time.time()
     with connect() as conn:
         row = conn.execute(
@@ -570,9 +573,11 @@ def get_cached_report(ioc_key: str):
         ).fetchone()
         if row:
             report_json, cached_at = row
-            if (now - cached_at) < CACHE_TTL_SECONDS:
+            stale = (now - cached_at) >= CACHE_TTL_SECONDS
+            if not stale or is_offline():
                 report = json.loads(report_json)
                 report["from_cache"] = True
+                report["stale"] = stale
                 report["cached_time"] = datetime.fromtimestamp(cached_at, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                 return report
             conn.execute("DELETE FROM ioc_cache WHERE ioc_key = ?", (ioc_key,))

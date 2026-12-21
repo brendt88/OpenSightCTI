@@ -29,7 +29,7 @@
     <td>
         <div class="row-actions">
             {% if not r.enriched %}
-                <button type="button" class="btn-secondary triage-enrich" onclick="enrichRow(this)"
+                <button type="button" class="btn-secondary triage-enrich" data-needs="internet" onclick="enrichRow(this)"
                         title="Live lookup in VirusTotal, OTX, Shodan, abuse.ch… (1 VirusTotal call)">Enrich</button>
             {% else %}
                 <a class="btn-secondary" href="/?ioc={{ r.value | urlencode }}" data-inspect="Quick Lookup"
