@@ -1,0 +1,9 @@
+{# Coloured "where is this from" label, shared by the Library, article, CVE and Sightings views.
+   Red / amber / green / blue are reserved for risk, so these use other colours. The word carries the meaning. #}
+{% set SOURCE_KINDS = {'rss': 'Blog / news', 'github': 'GitHub', 'telegram': 'Telegram', 'bluesky': 'Bluesky', 'feed': 'Blocklist'} %}
+{% macro source_badge(source) -%}
+    {%- set kind = source.split(':')[0] -%}
+    {%- if ':' in source and kind in SOURCE_KINDS -%}
+        <span class="src-badge src-{{ kind }}">{{ SOURCE_KINDS[kind] }}</span>
+    {%- endif -%}
+{%- endmacro %}

@@ -1,0 +1,32 @@
+{
+  "id": "script_macro",
+  "title": "Malicious script or macro",
+  "summary": "A script (PowerShell, macro, script engine) ran attacker commands. Contain the host, work out what the script did, and stop the next stage.",
+  "triggers": [
+    {"if": "script", "score": 4},
+    {"if": "behaviour:T1204.002", "score": 2},
+    {"if": "hidden", "score": 1},
+    {"if": "persistence", "score": 1}
+  ],
+  "phases": [
+    {"name": "Contain", "steps": [
+      {"id": "isolate", "text": "Isolate {host} in EDR: the script ran attacker commands.", "critical": true},
+      {"id": "block_urls", "when": "has_urls", "text": "Block the address(es) the script contacted: {urls}."}
+    ]},
+    {"name": "Investigate", "steps": [
+      {"id": "decode", "text": "Read the decoded command (Decoder section above) and list every action it takes: download, persistence, defence evasion."},
+      {"id": "parent", "text": "Find the document or file that started the script (the parent process) and how it arrived: email, download, share.", "query": "kql"},
+      {"id": "payload_decision", "decision": true, "text": "Did the downloaded payload run? Look for a new process or file right after the script in the host timeline. If yes: also follow the Malware / C2 playbook. If no: the attack was probably stopped at the script stage."},
+      {"id": "persistence", "when": "persistence", "text": "The script created persistence (scheduled task / Run key): list and remove it on {host}."},
+      {"id": "spread", "text": "Search other devices for the same command line, document or download address.", "query": "kql"}
+    ]},
+    {"name": "Eradicate", "steps": [
+      {"id": "remove_doc", "text": "Delete the malicious document from mailboxes and shares, and block its hash."},
+      {"id": "hardening", "text": "Check that Office cannot start child processes (Attack Surface Reduction rule) and that PowerShell script-block logging is on."}
+    ]},
+    {"name": "Recover & close", "steps": [
+      {"id": "restore", "text": "Reconnect {host} after a clean EDR scan."},
+      {"id": "close", "text": "Set the analyst verdict and attach the ticket export to the case."}
+    ]}
+  ]
+}

@@ -1,6 +1,6 @@
 """RSS/Atom collector: checks the feeds managed on the Sources page (see cti/rss.py for the logic)."""
 from .. import rss
-from ..net import redact
+from ..net import OfflineMode, redact
 from .base import Collector, register
 from .store import get_retention_days
 
@@ -31,6 +31,9 @@ class RSSCollector(Collector):
                 continue
             try:
                 stats = rss.check_feed(feed, ctx, budget, retention)
+            except OfflineMode:   # not the feed's fault: leave it due and stop
+                backlog += 1
+                break
             except Exception as exc:
                 failed += 1
                 rss.mark_feed_error(feed, redact(f"{type(exc).__name__}: {exc}"))

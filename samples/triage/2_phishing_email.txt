@@ -1,0 +1,12 @@
+From: "Microsoft 365" <no-reply@updates-msft-cdn.net>
+Reply-To: billing-support@protonmail.com
+Subject: Action required: your mailbox storage is full
+
+Your mailbox has exceeded its limit. Verify your account within 24 hours
+or incoming mail will be suspended:
+
+    hxxps://login-msoffice365-verify[.]com/owa/auth?user=j.tan
+
+If the link does not work, copy this address: login-msoffice365-verify[.]com
+
+Attachment: Invoice_Dec.html  (SHA256 4a3f1e0b9c2d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f)

@@ -5,7 +5,7 @@ Per source it enforces:
   - a daily request cap (persisted in SQLite, so restarts don't reset it),
   - a cooldown after HTTP 429, honouring Retry-After.
 There are no automatic retries: a refused/limited request fails fast and the lookup
-continues with the other sources.
+continues with the other sources. In offline mode every request is refused before anything is sent.
 """
 import ipaddress
 import socket
@@ -15,7 +15,7 @@ from urllib.parse import urljoin, urlparse
 
 import requests
 
-from . import config
+from . import config, connectivity
 from .config import (
     USER_AGENT, HTTP_TIMEOUT, MAX_LIMITER_WAIT, DEFAULT_429_COOLDOWN,
     RATE_LIMITS, DEFAULT_RATE_LIMIT,
@@ -44,6 +44,16 @@ class SourceRateLimited(requests.RequestException):
 
     Subclasses RequestException so existing `except requests.RequestException` handlers catch it.
     """
+
+
+class OfflineMode(SourceRateLimited):
+    """Raised instead of sending anything while offline mode is on. Handled like "ask again later", so
+    collectors stop politely and no source is marked as failing."""
+
+
+def guard():
+    if connectivity.is_offline():
+        raise OfflineMode(connectivity.MESSAGE)
 
 
 class SourceLimiter:
@@ -99,16 +109,21 @@ def _retry_after_seconds(resp) -> float:
 
 
 def request(source: str, method: str, url: str, **kwargs) -> requests.Response:
+    guard()
     limiter = limiter_for(source)
     limiter.acquire()
+    guard()   # acquire() may have waited in the queue while the user switched to offline
     headers = {"User-Agent": USER_AGENT}
     headers.update(kwargs.pop("headers", None) or {})
     kwargs.setdefault("timeout", HTTP_TIMEOUT)
     try:
         resp = requests.request(method, url, headers=headers, **kwargs)
     except requests.RequestException as exc:
+        if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+            connectivity.note_failure(source)
         # Re-raise without the original (URL-bearing) exception attached, so no key can leak via tracebacks
         raise requests.RequestException(f"{type(exc).__name__}: {redact(exc)}") from None
+    connectivity.note_success()
     if resp.status_code == 429:
         limiter.cooldown(_retry_after_seconds(resp))
     return resp
@@ -149,7 +164,13 @@ def get_public(source: str, url: str, *, max_bytes: int = 5_000_000, timeout: fl
     """GET a public URL with a size cap; every redirect hop is re-checked with ensure_public_url.
     The returned response has .content loaded and .final_url set (304 responses have empty content)."""
     for _ in range(max_redirects + 1):
-        ensure_public_url(url)
+        guard()   # before ensure_public_url: that one asks DNS
+        try:
+            ensure_public_url(url)
+        except UnsafeURL as exc:
+            if "cannot resolve" in str(exc):
+                connectivity.note_failure(source)
+            raise
         resp = request(source, "GET", url, headers=headers, timeout=timeout, stream=True, allow_redirects=False)
         location = resp.headers.get("Location")
         if resp.status_code in (301, 302, 303, 307, 308) and location:
@@ -159,6 +180,7 @@ def get_public(source: str, url: str, *, max_bytes: int = 5_000_000, timeout: fl
         chunks, size = [], 0
         try:
             for chunk in resp.iter_content(65536):
+                guard()   # going offline also stops a download that is under way
                 size += len(chunk)
                 if size > max_bytes:
                     raise ValueError(f"response larger than {max_bytes // 1_000_000} MB; skipped")

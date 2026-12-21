@@ -1,4 +1,5 @@
 {% extends "_layout.html" %}
+{% from "_source_badge.html" import source_badge %}
 
 {% block content %}
     <!-- AI REPORT FORM (Quick Lookup uses the search bar at the top) -->
@@ -17,7 +18,7 @@
                         <option value="{{ key }}" {% if selected_mode == key %}selected{% endif %}>{{ cfg.label }}</option>
                     {% endfor %}
                 </select>
-                <button type="submit" id="generate-btn" class="btn-primary submit-btn" data-busy-label="Drafting Report…">Generate Draft</button>
+                <button type="submit" id="generate-btn" data-needs="internet gemini" class="btn-primary submit-btn" data-busy-label="Drafting Report…">Generate Draft</button>
             </div>
         </form>
         <div class="query-hint">Reuses cached VT/OTX/Shodan telemetry (0 VT quota if cached) to fill the selected template. Gemini is only called when you click Generate.</div>
@@ -89,7 +90,11 @@
                     <div class="ioc-title" id="active-ioc-value">{{ report.ioc_value }}</div>
                     <div class="verdict-pills">
                         <span class="pill {{ report.correlation.badge_class }}" title="VirusTotal x OTX agreement">{{ report.correlation.status }}</span>
-                        {% if report.from_cache %}
+                        {% if report.offline %}
+                            <span class="pill UNKNOWN" title="Only the blocklists saved on this computer were checked">OFFLINE CHECK</span>
+                        {% elif report.stale %}
+                            <span class="pill SUSPICIOUS" title="Over 24 h old. Shown because offline mode cannot fetch a newer one">OLD LOOKUP · {{ report.cached_time }}</span>
+                        {% elif report.from_cache %}
                             <span class="pill CACHED" title="Served from the 24 h cache: no API quota used">CACHED · {{ report.cached_time }}</span>
                         {% else %}
                             <span class="pill LIVE">LIVE</span>
@@ -145,13 +150,32 @@
             </div>
 
             <!-- SOURCE COVERAGE -->
-            {% if report.source_status is defined and report.source_status %}
+            {% if local_lists %}
+                <div class="coverage-bar" aria-label="Checked on this computer">
+                    <span class="metric-label">Saved lists checked</span>
+                    {% for l in local_lists %}
+                        <span class="cov-chip {{ {'listed': 'cov-ok cov-MALICIOUS', 'context': 'cov-ok cov-SUSPICIOUS', 'clear': 'cov-ok', 'missing': 'cov-na'}[l.result] }}"
+                              title="{{ l.label }}: {{ l.detail or ('This list has never been downloaded' if l.result == 'missing' else 'Not in the saved copy. The saved copies hold recent known-bad entries only, so this is not proof it is safe') }}. Updated {{ l.at | utc }}">
+                            {{ l.label }} &middot; {{ {'listed': 'listed', 'context': l.note, 'clear': 'not listed', 'missing': 'not downloaded'}[l.result] }}
+                            {% if l.at %}<span class="{{ 'text-warn' if l.old else 'text-muted' }}">{{ l.at | ago }}</span>{% endif %}
+                        </span>
+                    {% endfor %}
+                    <span class="cov-list">Saved lists hold recent entries only: "not listed" does not mean safe.</span>
+                </div>
+            {% endif %}
+            {% if report.offline and local_lists %}
+                {% set asked = report.source_status | rejectattr('state', 'in', ['na', 'skipped']) | rejectattr('name', 'equalto', 'blocklists') | list %}
+                <div class="coverage-bar" aria-label="Live sources without an answer">
+                    <span class="metric-label">{{ 'Live lookups not asked (offline)' if asked | selectattr('state', 'equalto', 'offline') | list else 'Live lookups: no answer' }}</span>
+                    <span class="cov-list">{{ asked | map(attribute='label') | join(', ') }}. Go online and look it up again for their verdicts.</span>
+                </div>
+            {% elif report.source_status is defined and report.source_status %}
                 <div class="coverage-bar" aria-label="Source coverage">
-                    <span class="metric-label">Sources</span>
-                    {% for s in report.source_status %}
+                    <span class="metric-label">{% if report.stale %}Live lookups on {{ report.cached_time[:10] }}{% else %}Sources{% endif %}</span>
+                    {% for s in report.source_status if not (report.stale and s.name == 'blocklists') %}
                         <span class="cov-chip cov-{{ s.state }} {% if s.verdict %}cov-{{ s.verdict }}{% endif %}"
                               title="{{ s.label }}: {{ s.detail }}">
-                            {{ s.label }}{% if s.state == 'ok' and s.verdict %} &middot; {{ s.verdict | lower }}{% elif s.state == 'no_data' %} &middot; no hits{% elif s.state == 'skipped' %} &middot; no key{% elif s.state == 'limited' %} &middot; rate limited{% elif s.state == 'error' %} &middot; error{% elif s.state == 'na' %} &middot; n/a{% endif %}
+                            {{ s.label }}{% if s.state == 'ok' and s.verdict %} &middot; {{ s.verdict | lower }}{% elif s.state == 'no_data' %} &middot; no hits{% elif s.state == 'skipped' %} &middot; no key{% elif s.state == 'limited' %} &middot; rate limited{% elif s.state == 'error' %} &middot; error{% elif s.state == 'offline' %} &middot; offline{% elif s.state == 'na' %} &middot; n/a{% endif %}
                         </span>
                     {% endfor %}
                 </div>
@@ -642,7 +666,9 @@
                     <!-- TAB 4: WHOIS -->
                     <div id="whois-tab" class="tab-content" role="tabpanel">
                         {% set whois_data = report.whois if report.whois is defined else (report.vt.whois if report.vt.whois is defined else none) %}
-                        {% if whois_data %}
+                        {% if report.offline %}
+                            <p class="query-hint">WHOIS was not checked: no saved lookup for this indicator, and live sources could not be asked.</p>
+                        {% elif whois_data %}
                             {% if whois_data is string %}
                                 <pre class="whois-pre">{{ whois_data }}</pre>
                             {% elif whois_data.raw is defined and whois_data.raw %}
@@ -680,7 +706,7 @@
                                     <tbody>
                                         {% for s in intel.sightings %}
                                         <tr>
-                                            <td class="sync-value-mono">{{ s.source }}</td>
+                                            <td class="sync-value-mono">{% if source_badge(s.source) %}{{ source_badge(s.source) }}<div>{{ s.source.split(':', 1)[1] }}</div>{% else %}{{ s.source }}{% endif %}</td>
                                             <td class="text-muted" title="{{ {'assessment': 'A verdict or scan result from the source', 'report': 'Listed as an indicator in a published report (defanged by the author, or a hash/IP)', 'mention': 'Appeared in the text, but not marked as an indicator by the author', 'claimed_target': 'A hacktivist or extortion channel named this as its VICTIM. Says nothing bad about the indicator itself; useful if it is yours'}.get(s.kind, '') }}">{% if s.kind == 'claimed_target' %}<span class="tag tag-warn">claimed target</span>{% else %}{{ s.kind }}{% endif %}</td>
                                             <td>{% if s.verdict %}<span class="pill {{ s.verdict }}">{{ s.verdict }}</span>{% else %}<span class="text-muted">&mdash;</span>{% endif %}</td>
                                             <td>

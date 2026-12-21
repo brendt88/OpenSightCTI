@@ -83,7 +83,7 @@ def search(query: str = "", source: str = "", iocs_only: bool = False, page: int
     """Returns (rows, total, info). info explains how the query was interpreted."""
     query = (query or "").strip()[:300]
     where, params = [], []
-    info = {"mode": "recent", "ioc": None, "error": None}
+    info = {"mode": "recent", "ioc": None, "error": None, "kinds": {}}
     ioc_ids = None
 
     if query:
@@ -122,14 +122,23 @@ def search(query: str = "", source: str = "", iocs_only: bool = False, page: int
         if not ids:
             return [], 0, info
         where.append(f"d.id IN ({','.join(str(int(i)) for i in ids)})")
-    if source:
-        where.append("d.source = ?")
-        params.append(source)
     if iocs_only:
         where.append("COALESCE(json_extract(d.extra_json, '$.ioc_total'), 0) > 0")
     if language:
         where.append("COALESCE(d.language, 'und') = ?")
         params.append(language)
+
+    # Results per kind of source, before the source filter, so the page can offer "GitHub (2)" as a filter
+    clause = ("WHERE " + " AND ".join(where)) if where else ""
+    with connect() as conn:
+        info["kinds"] = dict(conn.execute(
+            f"SELECT substr(d.source, 1, instr(d.source, ':') - 1), COUNT(*) FROM documents d {clause} GROUP BY 1", params))
+    if source.endswith(":*"):          # a whole kind, e.g. "github:*"
+        where.append("substr(d.source, 1, ?) = ?")
+        params += [len(source) - 1, source[:-1]]
+    elif source:
+        where.append("d.source = ?")
+        params.append(source)
 
     clause = ("WHERE " + " AND ".join(where)) if where else ""
     offset = (max(page, 1) - 1) * PAGE_SIZE
@@ -151,19 +160,6 @@ def search(query: str = "", source: str = "", iocs_only: bool = False, page: int
                                     info["ioc"]["value"] if info["ioc"] else None)
         r["chars"] = len(content or "")
     return rows, total, info
-
-
-def languages_with_counts():
-    with connect() as conn:
-        return conn.execute(
-            "SELECT COALESCE(language, 'und'), COUNT(*) FROM documents GROUP BY 1 ORDER BY 2 DESC").fetchall()
-
-
-def sources_with_counts():
-    with connect() as conn:
-        return conn.execute(
-            "SELECT source, COUNT(*) FROM documents GROUP BY source ORDER BY COUNT(*) DESC"
-        ).fetchall()
 
 
 def get_document(doc_id: int):

@@ -505,6 +505,9 @@ def check_feed(feed: dict, ctx, budget: dict, retention_days: int) -> dict:
                         text, used_page = page_text, True
                 else:
                     ctx.note(f"{feed['label']}: article page HTTP {page.status_code}, kept the summary")
+            except net.OfflineMode:   # switched off mid-run: take the full article next time, not the summary
+                stats["backlog"] = True
+                break
             except Exception as exc:  # article fetch failing shouldn't lose the item: keep the summary
                 ctx.note(f"{feed['label']}: article page failed ({net.redact(exc)[:80]}), kept the summary")
         stats["iocs"] += store_item(ctx, feed, source, item, text, used_page, site_domain)

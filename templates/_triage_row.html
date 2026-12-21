@@ -1,0 +1,41 @@
+{# One Alert Triage row. Rendered in the page and returned by /soc/triage/enrich after a live lookup. #}
+<tr class="triage-row triage-{{ r.level }}" data-type="{{ r.type }}" data-value="{{ r.value }}" data-enriched="{{ 1 if r.enriched else 0 }}"
+    data-export='{{ {"type": r.type, "value": r.value, "level": r.level, "score": r.score, "basis": r.basis, "reasons": r.reasons, "roles": r.roles or [], "hidden": r.hidden or False} | tojson }}'
+    data-copy="{{ r.level }}{% if r.score is not none %} ({{ r.score }}/100){% endif %} | {{ r.type_label }} | {{ r.defanged }} | {{ r.basis }}{% if r.reasons %}: {{ r.reasons | join('; ') }}{% endif %}{% if r.victim %} | named as a victim{% endif %}{% if r.hidden %} | hidden in encoded content{% endif %}{% if r.roles %} | {{ r.roles | join(', ') }}{% endif %}">
+    <td style="white-space: nowrap;">
+        <span class="pill {{ r.level }}">{{ r.level }}</span>
+        {% if r.score is not none %}<div class="triage-score">{{ r.score }}<span>/100</span></div>{% endif %}
+    </td>
+    <td class="triage-ioc">
+        <span class="tag">{{ r.type_label }}</span>
+        <span class="sync-value-mono">{{ r.defanged }}</span>
+        {% if r.count > 1 %}<span class="text-muted" title="Times it appears in the pasted text">×{{ r.count }}</span>{% endif %}
+        {% if r.tags %}<div class="triage-roles">{% for kind, label in r.tags %}<span class="noise-tag noise-{{ kind }}">{{ label }}</span>{% endfor %}</div>{% endif %}
+        {% if r.roles %}<div class="triage-roles">{% for role in r.roles %}<span class="meta-chip">{{ role }}</span>{% endfor %}</div>{% endif %}
+        {% if r.hidden %}<div><span class="meta-chip text-warn" title="Not visible in the pasted text: it was inside encoded content (see the decoded layers below)">hidden in encoded content</span></div>{% endif %}
+    </td>
+    <td class="triage-why">
+        <div class="triage-basis">{{ r.basis }}</div>
+        {% if r.reasons %}
+            <ul class="triage-reasons">{% for x in r.reasons %}<li>{{ x }}</li>{% endfor %}</ul>
+        {% elif not r.enriched %}
+            <div class="text-muted">No local evidence. A live lookup checks VirusTotal, OTX, abuse.ch and more.</div>
+        {% endif %}
+        {% for c in r.context %}<div class="triage-context {{ 'text-warn' if r.victim else 'text-muted' }}">{{ c }}</div>{% endfor %}
+    </td>
+    <td class="sync-value-mono text-muted" style="white-space: nowrap;">
+        {% if r.seen_in %}{{ r.seen_in }} source{{ '' if r.seen_in == 1 else 's' }}{% if r.latest %}<div>last {{ r.latest[:10] }}</div>{% endif %}{% else %}—{% endif %}
+    </td>
+    <td>
+        <div class="row-actions">
+            {% if not r.enriched %}
+                <button type="button" class="btn-secondary triage-enrich" data-needs="internet" onclick="enrichRow(this)"
+                        title="Live lookup in VirusTotal, OTX, Shodan, abuse.ch… (1 VirusTotal call)">Enrich</button>
+            {% else %}
+                <a class="btn-secondary" href="/?ioc={{ r.value | urlencode }}" data-inspect="Quick Lookup"
+                   data-inspect-title="{{ r.value }}" title="Full lookup details (Ctrl+click: open the page)">Details</a>
+            {% endif %}
+            <button type="button" class="btn-secondary" data-copy-value="{{ r.value }}" onclick="copyText(this, this.dataset.copyValue)" title="Copy the indicator (not defanged)">Copy</button>
+        </div>
+    </td>
+</tr>

@@ -10,6 +10,7 @@ import json
 import time
 from typing import Dict, Optional
 
+from .. import connectivity
 from ..db import connect
 
 REGISTRY: Dict[str, "Collector"] = {}
@@ -26,6 +27,7 @@ class Collector:
     enabled_by_default = True
     system = False                     # built-in maintenance jobs are listed separately in the UI
     category = "content"               # content | feed | system (UI grouping)
+    network = True                     # False = purely local job, allowed in offline mode
     heavy = False                      # slow/large downloads run after everything else in a pass
 
     def is_configured(self) -> bool:
@@ -60,7 +62,7 @@ class CollectorContext:
     def time_left(self) -> bool:
         """Collectors should check this between pages/channels and stop early when False.
         The saved checkpoint means the next run carries on where this one stopped."""
-        return time.time() < self.deadline
+        return time.time() < self.deadline and not connectivity.is_offline()
 
     # --- checkpoints ---
     def get_checkpoint(self, key: str, default=None):

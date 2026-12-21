@@ -164,6 +164,30 @@ CREATE TABLE IF NOT EXISTS feed_netblocks (
 );
 CREATE INDEX IF NOT EXISTS idx_netblocks_range ON feed_netblocks(start_int, end_int);
 
+-- ===== NOISE / CONTEXT (cti/noise.py): who runs an IP, how popular a domain is, how old it is =====
+CREATE TABLE IF NOT EXISTS noise_ranges (
+    source TEXT NOT NULL,       -- download it came from (aws, google, m365, cloudflare...)
+    provider TEXT NOT NULL,     -- display name
+    service TEXT NOT NULL,      -- EC2 servers, Google services, Microsoft 365 Exchange...
+    category TEXT NOT NULL,     -- service | cdn | cloud | vpn | hosting
+    cidr TEXT NOT NULL,
+    version INTEGER NOT NULL,   -- 4 or 6
+    start TEXT NOT NULL,        -- first / last address as decimal text (IPv6 is too big for INTEGER)
+    end TEXT NOT NULL,
+    PRIMARY KEY (source, service, cidr)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS popular_domains (
+    domain TEXT PRIMARY KEY,
+    rank INTEGER NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS domain_info (
+    domain TEXT PRIMARY KEY,    -- registrable domain
+    created TEXT,               -- registration date from RDAP (YYYY-MM-DD)
+    registrar TEXT,
+    checked REAL NOT NULL,
+    error TEXT
+) WITHOUT ROWID;
+
 -- ===== EXPLOIT INTELLIGENCE (cti/exploits.py): public exploits per CVE, bulk-downloaded =====
 CREATE TABLE IF NOT EXISTS cve_exploits (
     cve_id TEXT NOT NULL,
@@ -538,6 +562,9 @@ def bulk_observable_status(pairs):
 
 # --- REPORT CACHE & VT QUOTA ---
 def get_cached_report(ioc_key: str):
+    """The saved lookup if it is under 24 h old. In offline mode older ones are returned too, marked "stale":
+    nothing newer can be fetched, so they must be shown with their date rather than thrown away."""
+    from .connectivity import is_offline
     now = time.time()
     with connect() as conn:
         row = conn.execute(
@@ -546,9 +573,11 @@ def get_cached_report(ioc_key: str):
         ).fetchone()
         if row:
             report_json, cached_at = row
-            if (now - cached_at) < CACHE_TTL_SECONDS:
+            stale = (now - cached_at) >= CACHE_TTL_SECONDS
+            if not stale or is_offline():
                 report = json.loads(report_json)
                 report["from_cache"] = True
+                report["stale"] = stale
                 report["cached_time"] = datetime.fromtimestamp(cached_at, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
                 return report
             conn.execute("DELETE FROM ioc_cache WHERE ioc_key = ?", (ioc_key,))

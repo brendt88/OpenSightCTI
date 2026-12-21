@@ -63,6 +63,9 @@ def get_cve_info(cve: str, fetch: bool = True) -> dict:
     recently_failed = last_fail and time.time() - float(last_fail[0]) < NVD_RETRY_SECONDS
     if not fetch or fresh or recently_failed:
         return info
+    if net.connectivity.is_offline():
+        info["error"] = "Offline mode: showing saved data only. NVD details load the next time you open this page online."
+        return info
     try:
         nvd = _nvd_fetch(cve)
     except Exception as exc:  # NVD is often slow; the page still works with offline data

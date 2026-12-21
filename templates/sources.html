@@ -3,7 +3,7 @@
 {% block title %}Sources · OpenSightCTI{% endblock %}
 
 {% block head %}
-    {% if busy %}<meta http-equiv="refresh" content="5">{% endif %}
+    {% if busy %}<meta name="auto-refresh" content="5">{% endif %}
 {% endblock %}
 
 {% block content %}
@@ -30,7 +30,7 @@
                 {% endif %}
                 <form method="POST" action="/collectors/run">
                     <input type="hidden" name="name" value="rss">
-                    <button type="submit" class="btn-primary" style="height: 34px;" {% if busy %}disabled{% endif %}
+                    <button type="submit" class="btn-primary" data-needs="internet" style="height: 34px;" {% if busy %}disabled{% endif %}
                             title="Check every enabled feed now, regardless of its schedule">
                         {{ 'Checking…' if busy else 'Check all feeds now' }}
                     </button>
@@ -38,8 +38,16 @@
             </div>
         </div>
 
-        <section class="card-section" aria-label="Add a feed">
-            <h2 class="section-heading">Add an RSS / Atom feed</h2>
+        <nav class="source-jump" aria-label="Jump to a type of source">
+            <span class="text-muted">Go to</span>
+            <a href="#add-rss">Blogs</a><a href="#github">GitHub</a><a href="#telegram">Telegram</a><a href="#bluesky">Bluesky</a>
+        </nav>
+
+        <section class="card-section" aria-label="Add a feed" id="add-rss">
+            <div class="table-toolbar">
+                <h2 class="section-heading" style="margin: 0;">Add a blog or news site (RSS / Atom feed)</h2>
+                <button type="button" class="btn-secondary how-btn" onclick="startGuide('rss')">Show me how</button>
+            </div>
             <form method="POST" action="/sources/rss/add" class="source-add-form">
                 <input type="text" name="url" required placeholder="Feed URL, or just the blog's homepage (the feed is found automatically)" aria-label="Feed URL">
                 <input type="text" name="label" placeholder="Name (optional)" aria-label="Name" style="max-width: 200px;">
@@ -47,7 +55,7 @@
                 <label class="collector-desc check-label" title="If the feed only carries a summary, fetch the article page for the full text (needed for IOC tables)">
                     <input type="checkbox" name="full_text" value="1" checked> fetch full articles
                 </label>
-                <button type="submit" class="btn-primary">Add feed</button>
+                <button type="submit" class="btn-primary" data-needs="internet">Add feed</button>
             </form>
             <div class="query-hint">The URL is checked once right away (it must be a working, public feed). It is then checked on its own schedule while the app is open.</div>
         </section>
@@ -113,7 +121,7 @@
                             <td>
                                 <div class="row-actions">
                                     <form method="POST" action="/sources/rss/{{ f.id }}/check">
-                                        <button type="submit" class="btn-secondary" {% if not f.enabled %}disabled{% endif %}>Check now</button>
+                                        <button type="submit" class="btn-secondary" data-needs="internet" {% if not f.enabled %}disabled{% endif %}>Check now</button>
                                     </form>
                                     <form method="POST" action="/sources/rss/{{ f.id }}/toggle">
                                         <input type="hidden" name="enabled" value="{{ '0' if f.enabled else '1' }}">
@@ -148,13 +156,14 @@
             <div class="table-toolbar">
                 <h2 class="section-heading" style="margin: 0;">GitHub IOC repositories ({{ repos | length }}{% if tag %} tagged “{{ tag }}” of {{ repo_total }}{% endif %})</h2>
                 <div class="row-actions" style="align-items: center;">
+                    <button type="button" class="btn-secondary how-btn" onclick="startGuide('github')">Show me how</button>
                     <span class="collector-desc" style="margin: 0;"
                           title="GitHub API calls left this hour. Downloading files does not use API calls.">
                         API: {{ gh_rate.remaining }}/{{ gh_rate.limit }} left this hour{% if not gh_rate.token %} · keyless{% endif %}
                     </span>
                     <form method="POST" action="/collectors/run">
                         <input type="hidden" name="name" value="github_repos">
-                        <button type="submit" class="btn-secondary" {% if busy %}disabled{% endif %}>{{ 'Checking…' if gh_running else 'Check all repos now' }}</button>
+                        <button type="submit" class="btn-secondary" data-needs="internet" {% if busy %}disabled{% endif %}>{{ 'Checking…' if gh_running else 'Check all repos now' }}</button>
                     </form>
                 </div>
             </div>
@@ -163,7 +172,7 @@
                 <input type="text" name="path_filter" placeholder="Folder (optional)" aria-label="Folder" style="max-width: 150px;">
                 <input type="text" name="label" placeholder="Name (optional)" aria-label="Name" style="max-width: 170px;">
                 <input type="text" name="tags" placeholder="Tags" aria-label="Tags" style="max-width: 160px;">
-                <button type="submit" class="btn-primary">Watch repo</button>
+                <button type="submit" class="btn-primary" data-needs="internet">Watch repo</button>
             </form>
             <div class="query-hint" style="margin-bottom: 10px;">
                 Each check costs 1 API call when nothing changed and 2–3 when something did; file downloads are free.
@@ -219,7 +228,7 @@
                             <td>
                                 <div class="row-actions">
                                     <form method="POST" action="/sources/github/{{ r.id }}/check">
-                                        <button type="submit" class="btn-secondary" {% if not r.enabled %}disabled{% endif %}>Check now</button>
+                                        <button type="submit" class="btn-secondary" data-needs="internet" {% if not r.enabled %}disabled{% endif %}>Check now</button>
                                     </form>
                                     <form method="POST" action="/sources/github/{{ r.id }}/toggle">
                                         <input type="hidden" name="enabled" value="{{ '0' if r.enabled else '1' }}">
@@ -243,12 +252,15 @@
         <section class="card-section" aria-label="Telegram channels" id="telegram">
             <div class="table-toolbar">
                 <h2 class="section-heading" style="margin: 0;">Telegram channels ({{ channels | length }}{% if tag %} tagged “{{ tag }}” of {{ channel_total }}{% endif %})</h2>
+                <div class="row-actions">
+                <button type="button" class="btn-secondary how-btn" onclick="startGuide('telegram')">Show me how</button>
                 <form method="POST" action="/sources/telegram/check-all">
-                    <button type="submit" class="btn-secondary" {% if busy %}disabled{% endif %}
+                    <button type="submit" class="btn-secondary" data-needs="internet" {% if busy %}disabled{% endif %}
                             title="Check every channel's preview now and re-sync the deepdarkCTI list">
                         {{ 'Checking…' if tg_running else 'Check sources now' }}
                     </button>
                 </form>
+                </div>
             </div>
             <form method="POST" action="/sources/telegram/add" class="source-add-form" style="margin-bottom: 6px;">
                 <input type="text" name="channel" required placeholder="@channel or https://t.me/channel (public channels only)" aria-label="Channel">
@@ -256,7 +268,7 @@
                     {% for key, (label, desc) in tg_roles.items() %}<option value="{{ key }}" title="{{ desc }}">Indicators are: {{ label | lower }}</option>{% endfor %}
                 </select>
                 <input type="text" name="tags" placeholder="Tags, e.g. case-acme, ddos" aria-label="Tags" style="max-width: 200px;">
-                <button type="submit" class="btn-primary">Add channel</button>
+                <button type="submit" class="btn-primary" data-needs="internet">Add channel</button>
             </form>
             <div class="query-hint" style="margin-bottom: 10px;">
                 Read through the public web preview (t.me/s/): no account, phone number or API key, read-only, text only.
@@ -323,7 +335,7 @@
                             <td>
                                 <div class="row-actions">
                                     <form method="POST" action="/sources/telegram/{{ c.id }}/check">
-                                        <button type="submit" class="btn-secondary" {% if not c.enabled %}disabled{% endif %}>Check now</button>
+                                        <button type="submit" class="btn-secondary" data-needs="internet" {% if not c.enabled %}disabled{% endif %}>Check now</button>
                                     </form>
                                     <form method="POST" action="/sources/telegram/{{ c.id }}/toggle">
                                         <input type="hidden" name="enabled" value="{{ '0' if c.enabled else '1' }}">
@@ -370,7 +382,7 @@
                                                 <input type="hidden" name="username" value="{{ sg.username }}">
                                                 <input type="hidden" name="action" value="add">
                                                 <input type="hidden" name="role" value="targets">
-                                                <button type="submit" class="btn-secondary" title="Add as a victims/targets channel (change it afterwards if needed)">Add</button>
+                                                <button type="submit" class="btn-secondary" data-needs="internet" title="Add as a victims/targets channel (change it afterwards if needed)">Add</button>
                                             </form>
                                             <form method="POST" action="/sources/telegram/suggestion">
                                                 <input type="hidden" name="username" value="{{ sg.username }}">
@@ -393,11 +405,14 @@
         <section class="card-section" aria-label="Bluesky accounts and searches" id="bluesky">
             <div class="table-toolbar">
                 <h2 class="section-heading" style="margin: 0;">Bluesky accounts &amp; searches ({{ bsky | length }}{% if tag %} tagged “{{ tag }}” of {{ bsky_total }}{% endif %})</h2>
+                <div class="row-actions">
+                <button type="button" class="btn-secondary how-btn" onclick="startGuide('bluesky')">Show me how</button>
                 <form method="POST" action="/sources/bluesky/check-all">
-                    <button type="submit" class="btn-secondary" {% if busy %}disabled{% endif %} title="Check every account and search now">
+                    <button type="submit" class="btn-secondary" data-needs="internet" {% if busy %}disabled{% endif %} title="Check every account and search now">
                         {{ 'Checking…' if bsky_running else 'Check sources now' }}
                     </button>
                 </form>
+                </div>
             </div>
             <form method="POST" action="/sources/bluesky/add" class="source-add-form" style="margin-bottom: 6px;">
                 <select name="kind" class="library-select" aria-label="Account or search" style="max-width: 150px;">
@@ -409,7 +424,7 @@
                     {% for key, (label, desc) in bsky_roles.items() %}<option value="{{ key }}" title="{{ desc }}">Indicators are: {{ label | lower }}</option>{% endfor %}
                 </select>
                 <input type="text" name="tags" placeholder="Tags" aria-label="Tags" style="max-width: 160px;">
-                <button type="submit" class="btn-primary">Add</button>
+                <button type="submit" class="btn-primary" data-needs="internet">Add</button>
             </form>
             <div class="query-hint" style="margin-bottom: 10px;">
                 <strong>Accounts</strong> are read keyless from Bluesky's public API; every post is kept (last 30 days on first check).
@@ -479,7 +494,7 @@
                             <td>
                                 <div class="row-actions">
                                     <form method="POST" action="/sources/bluesky/{{ s.id }}/check">
-                                        <button type="submit" class="btn-secondary" {% if not s.enabled %}disabled{% endif %}>Check now</button>
+                                        <button type="submit" class="btn-secondary" data-needs="internet" {% if not s.enabled %}disabled{% endif %}>Check now</button>
                                     </form>
                                     <form method="POST" action="/sources/bluesky/{{ s.id }}/toggle">
                                         <input type="hidden" name="enabled" value="{{ '0' if s.enabled else '1' }}">
@@ -524,7 +539,7 @@
                                             <form method="POST" action="/sources/bluesky/suggestion">
                                                 <input type="hidden" name="handle" value="{{ sg.handle }}">
                                                 <input type="hidden" name="action" value="add">
-                                                <button type="submit" class="btn-secondary">Follow</button>
+                                                <button type="submit" class="btn-secondary" data-needs="internet">Follow</button>
                                             </form>
                                             <form method="POST" action="/sources/bluesky/suggestion">
                                                 <input type="hidden" name="handle" value="{{ sg.handle }}">

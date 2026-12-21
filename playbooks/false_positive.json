@@ -1,0 +1,65 @@
+{
+  "id": "false_positive",
+  "title": "False positive / tuning",
+  "summary": "Nothing malicious was found. Confirm it is expected activity, close it with a clear reason and stop it firing again.",
+  "triggers": [
+    {
+      "if": "verdict:false_positive",
+      "score": 30
+    },
+    {
+      "if": "verdict:benign_true_positive",
+      "score": 30
+    },
+    {
+      "if": "nothing_bad",
+      "score": 3
+    },
+    {
+      "if": "clean",
+      "score": 2
+    }
+  ],
+  "phases": [
+    {
+      "name": "Check",
+      "steps": [
+        {
+          "id": "verify",
+          "text": "Confirm every indicator is clean or known infrastructure (verdict table above) and no attacker behaviour was found."
+        },
+        {
+          "id": "unknowns",
+          "when": "has_unknowns",
+          "text": "Enrich the remaining unknown indicators before closing: unknown is not the same as clean."
+        },
+        {
+          "id": "context",
+          "text": "Find the business reason: who owns {host}; was it a scheduled job, admin tool, software update or normal user activity?"
+        },
+        {
+          "id": "fp_decision",
+          "decision": true,
+          "text": "Is the activity expected and approved? If yes: close as false positive or benign true positive. If unsure: ask the asset owner before closing."
+        }
+      ]
+    },
+    {
+      "name": "Tune & close",
+      "steps": [
+        {
+          "id": "tune",
+          "text": "If this alert keeps firing for the same thing, tune the rule with a narrow exclusion (specific process + path + host), never a broad one."
+        },
+        {
+          "id": "document",
+          "text": "Record the reason and who confirmed it, so the next analyst can close a repeat quickly."
+        },
+        {
+          "id": "close",
+          "text": "Set the analyst verdict and attach the ticket export to the case."
+        }
+      ]
+    }
+  ]
+}

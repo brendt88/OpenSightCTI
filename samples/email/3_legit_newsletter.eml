@@ -1,0 +1,21 @@
+Received: from mx.example.com (mx.example.com [203.0.113.25])
+ by mail.example.com with ESMTPS id q1; Sat, 19 Dec 2026 07:30:12 +0000
+Authentication-Results: mx.example.com;
+ spf=pass smtp.mailfrom=bounces.github.com;
+ dkim=pass header.d=github.com header.s=pf2023;
+ dmarc=pass (p=REJECT) header.from=github.com
+Received: from out-21.smtp.github.com (out-21.smtp.github.com [192.30.252.204])
+ by mx.example.com with ESMTPS id r2; Sat, 19 Dec 2026 07:30:10 +0000
+Return-Path: <noreply@bounces.github.com>
+From: GitHub <noreply@github.com>
+To: j.tan@example.com
+Subject: [GitHub] A third-party OAuth application has been added to your account
+Date: Sat, 19 Dec 2026 07:30:05 +0000
+Message-ID: <6763aa1b2c3d4_1a2b3c@github.com.mail>
+MIME-Version: 1.0
+Content-Type: text/html; charset="utf-8"
+
+<html><body>
+<p>Hey j-tan! A third-party OAuth application (Visual Studio Code) with read:user scope was recently authorized to access your account.</p>
+<p>Visit <a href="https://github.com/settings/connections/applications">https://github.com/settings/connections/applications</a> for more information.</p>
+</body></html>

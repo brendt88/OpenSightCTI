@@ -1,5 +1,6 @@
+{% set conn = connection() %}
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-page="{{ active_page }}" class="{{ 'is-offline' if conn.offline }}{{ ' no-gemini' if not conn.gemini }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -8,8 +9,13 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
     {% block head %}{% endblock %}
 </head>
-<body>
-{% set nav = [
+<body{% block body_attrs %}{% endblock %}>
+{# Two modes over the same data: Threat Intel (research & collection) and SOC (alert triage).
+   Shared pages (Quick Lookup, Library, CVE) keep whichever mode the analyst chose last. #}
+{% set soc_pages = ['triage', 'email', 'decode'] %}
+{% set ti_pages = ['report', 'extract', 'sources', 'collectors'] %}
+{% set mode = 'soc' if active_page in soc_pages else ('ti' if active_page in ti_pages else (request.cookies.get('cti_mode') or 'ti')) %}
+{% set ti_nav = [
     ('Investigate', [
         ('lookup', '/' ~ (('?ioc=' ~ submitted_value | urlencode) if submitted_value else ''), 'Quick Lookup', 'Enrich one indicator across every source', 'search'),
         ('report', '/report' ~ (('?ioc=' ~ submitted_value | urlencode) if submitted_value else ''), 'AI Report', 'Draft a CTI report from cached telemetry (Gemini)', 'report'),
@@ -23,19 +29,38 @@
         ('collectors', '/collectors', 'Collection', 'Background jobs, blocklist feeds and exploit datasets', 'collectors'),
     ]),
 ] %}
-{% set page_names = {'lookup': 'Quick Lookup', 'report': 'AI Report', 'extract': 'Bulk Extract', 'library': 'Library',
+{% set soc_nav = [
+    ('Triage', [
+        ('triage', '/soc/triage', 'Alert Triage', 'Paste an alert, log lines or an email: a verdict for every indicator', 'triage'),
+        ('email', '/soc/email', 'Email Analyser', 'Paste a suspicious email: real sender, SPF/DKIM/DMARC, path and red flags', 'email'),
+        ('decode', '/soc/decode', 'Decoder', 'Reveal hidden commands: PowerShell -Enc, Base64, hex, gzip…', 'decode'),
+    ]),
+    ('Shared intelligence', [
+        ('lookup', '/' ~ (('?ioc=' ~ submitted_value | urlencode) if submitted_value else ''), 'Quick Lookup', 'Enrich one indicator across every source', 'search'),
+        ('library', '/library', 'Library', 'Search every collected article, post and file', 'library'),
+    ]),
+] %}
+{% set nav = soc_nav if mode == 'soc' else ti_nav %}
+{% set page_names = {'triage': 'Alert Triage', 'email': 'Email Analyser', 'decode': 'Decoder', 'lookup': 'Quick Lookup', 'report': 'AI Report', 'extract': 'Bulk Extract', 'library': 'Library',
                      'sources': 'Sources', 'collectors': 'Collection'} %}
 {% set quota_pct = ((daily_used or 0) * 100 / (daily_limit or 1)) | round | int %}
 
 <div class="app-shell">
     <!-- LEFT NAVIGATION RAIL -->
     <nav class="rail" aria-label="Main navigation">
-        <a class="rail-brand" href="/" title="OpenSightCTI">
+        <a class="rail-brand" href="{{ '/soc/triage' if mode == 'soc' else '/' }}" title="OpenSightCTI">
             <span class="rail-logo" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
             </span>
             <span class="rail-text rail-brand-text">OpenSightCTI</span>
         </a>
+
+        <div class="mode-switch" role="group" aria-label="Workspace mode">
+            <a href="/mode/ti" class="mode-opt {% if mode == 'ti' %}active{% endif %}" title="Threat Intelligence: research, library and collection"
+               {% if mode == 'ti' %}aria-current="true"{% endif %}><span class="rail-text">Threat Intel</span><span class="rail-short">TI</span></a>
+            <a href="/mode/soc" class="mode-opt {% if mode == 'soc' %}active{% endif %}" title="SOC: alert triage and investigation"
+               {% if mode == 'soc' %}aria-current="true"{% endif %}><span class="rail-text">SOC</span><span class="rail-short">SOC</span></a>
+        </div>
 
         {% for group, items in nav %}
             <div class="rail-group">
@@ -44,7 +69,10 @@
                     <a href="{{ href }}" class="rail-link {% if active_page == key %}active{% endif %}" title="{{ label }}: {{ hint }}"
                        {% if active_page == key %}aria-current="page"{% endif %}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                            {% if icon == 'search' %}<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                            {% if icon == 'triage' %}<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+                            {% elif icon == 'email' %}<path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/>
+                            {% elif icon == 'decode' %}<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>
+                            {% elif icon == 'search' %}<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
                             {% elif icon == 'report' %}<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/>
                             {% elif icon == 'extract' %}<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/>
                             {% elif icon == 'library' %}<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
@@ -67,7 +95,9 @@
         <!-- TOP OMNI-BAR -->
         <header class="topbar">
             <div class="topbar-progress" id="topbar-progress" aria-hidden="true"></div>
-            <div class="topbar-page">{{ page_names.get(active_page, 'Workbench') }}</div>
+            <div class="topbar-page{% if active_page != 'lookup' %} topbar-page-only{% endif %}">{{ page_names.get(active_page, 'Workbench') }}</div>
+            {# The lookup bar belongs to Quick Lookup and CVE pages only. Other pages have their own input, and two boxes confuse. #}
+            {% if active_page == 'lookup' %}
             <form class="omni" method="POST" action="/" id="omni-form" role="search"
                   data-loading-text="Looking up in VirusTotal, OTX, Shodan and local intelligence…">
                 <div class="omni-field">
@@ -80,10 +110,13 @@
                 <button type="submit" class="btn-primary omni-go submit-btn" data-busy-label="Looking up…" title="Enrich across every source (uses 1 VirusTotal call unless cached)">Look up</button>
                 <button type="button" class="btn-secondary omni-alt" onclick="omniLibrary()" title="Full-text search of collected articles and posts (no API calls)">Search Library</button>
             </form>
+            {% endif %}
             <div class="topbar-status" id="omni-status" role="status" aria-live="polite" hidden>
                 <span class="spinner" aria-hidden="true"></span><span id="omni-status-text">Working…</span>
                 <span id="omni-status-timer" class="loading-timer">0s</span>
             </div>
+            {% include "_connection.html" %}
+            <button type="button" class="help-btn" id="tour-btn" onclick="startTour()" title="Show me how this page works" aria-label="Show me how this page works">?</button>
             <div class="quota-pill {{ 'quota-danger' if quota_pct >= 90 else ('quota-warn' if quota_pct >= 70 else '') }}"
                  title="VirusTotal daily budget used. Cached lookups (24 h) and everything collected locally cost nothing.">
                 <span class="quota-dot" aria-hidden="true"></span>
@@ -93,6 +126,14 @@
         </header>
 
         <div class="container">
+            <div class="conn-banner only-offline" role="status">
+                <strong>Offline mode.</strong> Results come from data saved on this computer{% if conn.fresh[0].at %} (blocklists updated {{ conn.fresh[0].at | ago }}){% endif %}. "Unknown" means not checked, not safe.
+                <button type="button" class="btn-secondary" onclick="setConnection('online')">Go online</button>
+            </div>
+            <div class="conn-banner conn-banner-warn" id="conn-trouble" role="status"{% if not conn.trouble or conn.offline %} hidden{% endif %}>
+                <strong>The internet looks unreachable.</strong> Live lookups will fail until it is back. Offline mode uses your saved data without errors.
+                <button type="button" class="btn-secondary" onclick="setConnection('offline')">Switch to offline</button>
+            </div>
             {% block content %}{% endblock %}
         </div>
     </div>
@@ -152,7 +193,8 @@
     document.addEventListener('keydown', (e) => {
         const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName);
         if (e.key === '/' && !typing) {
-            const input = document.getElementById('ioc-input') || document.getElementById('omni-input');
+            const input = document.getElementById('ioc-input') || document.getElementById('omni-input')
+                || document.querySelector('.query-panel input[name="q"], .query-panel textarea');
             if (input) { e.preventDefault(); input.focus(); input.select(); }
         }
         if (e.key === 'Escape') closeInspector();
@@ -200,6 +242,9 @@
         openInspector(link.getAttribute('href'), link.dataset.inspectTitle || link.textContent.trim(), link.dataset.inspect);
     });
 </script>
+<div class="gate-toast" id="gate-toast" role="alert" hidden></div>
+<script src="{{ url_for('static', filename='js/connection.js') }}"></script>
 {% block scripts %}{% endblock %}
+<script src="{{ url_for('static', filename='js/tour.js') }}" defer></script>
 </body>
 </html>

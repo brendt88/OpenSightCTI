@@ -1,0 +1,6 @@
+Dec 19 09:14:02 fw01 DENY  TCP 10.20.4.17:51544 -> 185.220.101.47:9001  rule=block-tor
+Dec 19 09:14:05 fw01 ALLOW TCP 10.20.4.17:51545 -> 142.250.70.78:443    host=www.google.com
+Dec 19 09:15:11 fw01 ALLOW TCP 10.20.4.22:60211 -> 45.155.205.233:443   host=cdn-syncfiles.top
+Dec 19 09:15:40 fw01 ALLOW UDP 10.20.4.22:53001 -> 1.1.1.1:53
+Dec 19 09:16:03 fw01 ALLOW TCP 192.168.1.50:49822 -> 20.190.151.68:443  host=login.microsoftonline.com
+Dec 19 09:17:29 fw01 DENY  TCP 10.20.4.31:50110 -> 179.43.175.22:443

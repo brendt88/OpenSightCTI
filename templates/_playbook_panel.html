@@ -1,0 +1,40 @@
+{# Response playbook checklist (Alert Triage, Email Analyser). Needs export_ctx (from _export_panel's context).
+   Script: static/js/playbook.js. Playbooks live in /playbooks/*.json. Ticks stay in this page only. #}
+{% if export_ctx %}
+<section class="card-section" id="playbook-panel">
+    <div class="table-toolbar">
+        <h2 class="section-heading" style="margin: 0;" data-nav="Playbook">Response playbook</h2>
+        <div class="pb-controls">
+            <select id="pb-choice" onchange="loadPlaybook(this.value)" aria-label="Playbook"></select>
+            <button type="button" class="btn-secondary" onclick="loadPlaybook(pbChosen)" title="Re-check the suggestion after enriching or changing your verdict">Refresh</button>
+        </div>
+    </div>
+    <p class="query-hint pb-why" id="pb-why">Loading the suggested playbook…</p>
+    <div class="pb-progress" hidden><div class="pb-progress-bar" id="pb-bar"></div></div>
+    <div id="pb-body"></div>
+    <div class="pb-ai">
+        <div class="pb-ai-bar">
+            <button type="button" class="btn-secondary" id="pb-ai-btn" data-needs="internet gemini" onclick="previewSuggest()">Suggest extra steps (Gemini)</button>
+            <span class="query-hint" id="pb-ai-status" style="margin: 0;">Optional, if the checklist is too general for this case. You see what would be sent before anything leaves this machine.</span>
+        </div>
+        <div class="pb-ai-preview" id="pb-ai-preview" hidden>
+            <div class="ai-privacy" id="pb-ai-privacy"></div>
+            <p class="query-hint" id="pb-ai-removed"></p>
+            <div class="ai-edit-wrap">
+                <label class="ai-edit-label">Alert text to send (masked). You can edit or delete anything; masking runs again when you send, so anything you paste back is still caught.</label>
+                <textarea id="pb-ai-alert" class="export-text ai-edit" spellcheck="false"></textarea>
+            </div>
+            <div class="ai-edit-wrap">
+                <label class="ai-edit-label">Findings to send (JSON)</label>
+                <textarea id="pb-ai-findings" class="export-text ai-edit ai-edit-small" spellcheck="false"></textarea>
+            </div>
+            <div class="row-actions">
+                <button type="button" class="btn-primary" id="pb-ai-send" data-needs="internet gemini" onclick="sendSuggest()">Send to Gemini</button>
+                <button type="button" class="btn-secondary" onclick="document.getElementById('pb-ai-preview').hidden = true">Cancel</button>
+            </div>
+        </div>
+        <ul class="pb-ai-list" id="pb-ai-list" hidden></ul>
+    </div>
+    <p class="query-hint pb-foot">Ticked steps go into the ticket (Ticket &amp; export below). They are kept on this page only, not saved.</p>
+</section>
+{% endif %}

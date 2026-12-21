@@ -10,6 +10,7 @@ try:
 except ImportError:
     GENAI_AVAILABLE = False
 
+from . import net
 from .scoring import compute_risk_score
 from .config import (
     GEMINI_API_KEY, GEMINI_TIMEOUT_MS, GEMINI_MAX_OUTPUT_TOKENS,
@@ -228,6 +229,7 @@ def _call_gemini(client, model_name: str, user_prompt: str, system_instruction: 
         ("default thinking", lambda: None),
     ]
 
+    net.guard()   # last line of defence: no Gemini call can leave in offline mode
     last_exc = None
     for label, make_cfg in thinking_options:
         try:
@@ -258,6 +260,8 @@ def _call_gemini(client, model_name: str, user_prompt: str, system_instruction: 
 def generate_gemini_cti_report(report: dict, mode: str) -> dict:
     if not GENAI_AVAILABLE:
         return {"ok": False, "error": "google-genai SDK not installed. Run: pip install google-genai"}
+    if net.connectivity.is_offline():
+        return {"ok": False, "error": net.connectivity.MESSAGE}
     if not GEMINI_API_KEY:
         return {"ok": False, "error": "GEMINI_API_KEY not found in .env file."}
 
