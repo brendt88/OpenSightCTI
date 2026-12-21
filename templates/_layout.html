@@ -1,6 +1,6 @@
 {% set conn = connection() %}
 <!DOCTYPE html>
-<html lang="en" class="{{ 'is-offline' if conn.offline }}{{ ' no-gemini' if not conn.gemini }}">
+<html lang="en" data-page="{{ active_page }}" class="{{ 'is-offline' if conn.offline }}{{ ' no-gemini' if not conn.gemini }}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -116,6 +116,7 @@
                 <span id="omni-status-timer" class="loading-timer">0s</span>
             </div>
             {% include "_connection.html" %}
+            <button type="button" class="help-btn" id="tour-btn" onclick="startTour()" title="Show me how this page works" aria-label="Show me how this page works">?</button>
             <div class="quota-pill {{ 'quota-danger' if quota_pct >= 90 else ('quota-warn' if quota_pct >= 70 else '') }}"
                  title="VirusTotal daily budget used. Cached lookups (24 h) and everything collected locally cost nothing.">
                 <span class="quota-dot" aria-hidden="true"></span>
@@ -244,5 +245,6 @@
 <div class="gate-toast" id="gate-toast" role="alert" hidden></div>
 <script src="{{ url_for('static', filename='js/connection.js') }}"></script>
 {% block scripts %}{% endblock %}
+<script src="{{ url_for('static', filename='js/tour.js') }}" defer></script>
 </body>
 </html>

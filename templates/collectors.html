@@ -3,7 +3,7 @@
 {% block title %}Collection · OpenSightCTI{% endblock %}
 
 {% block head %}
-    {% if busy %}<meta http-equiv="refresh" content="4">{% endif %}
+    {% if busy %}<meta name="auto-refresh" content="4">{% endif %}
 {% endblock %}
 
 {% macro status_pill(row) -%}
@@ -89,6 +89,33 @@
                 </form>
             </div>
         </div>
+
+        <section class="card-section" aria-label="Add something new" id="add-new">
+            <h2 class="section-heading">Add something new to collect</h2>
+            <div class="add-grid">
+                {% for key, title, text in [
+                    ('rss', 'A blog or news site', 'Paste its web address. New articles are collected as they are published.'),
+                    ('github', 'A GitHub repository', 'For security teams that publish lists of bad addresses and files.'),
+                    ('telegram', 'A Telegram channel', 'Public channels only. No Telegram account needed.'),
+                    ('bluesky', 'A Bluesky account or search', 'Follow a researcher, or save a search such as #phishing.')] %}
+                    <a class="add-card" href="/sources?guide={{ key }}"><strong>{{ title }}</strong><span>{{ text }}</span><span class="add-go">Show me how →</span></a>
+                {% endfor %}
+            </div>
+            <p class="query-hint" style="margin: 12px 0 0;">Blocklists, exploit data and system jobs below are built in. You can pause them or run them now; adding another one needs a small code change.</p>
+            <details class="status-help">
+                <summary>What do the statuses mean?</summary>
+                <dl>
+                    <div><dt><span class="pill CLEAN">OK</span></dt><dd>The last run worked.</dd></div>
+                    <div><dt><span class="pill CACHED">RUNNING</span></dt><dd>Collecting right now.</dd></div>
+                    <div><dt><span class="pill SUSPICIOUS">INTERRUPTED</span></dt><dd>The app was closed or went offline part-way. It carries on by itself when it can.</dd></div>
+                    <div><dt><span class="pill SUSPICIOUS">SKIPPED</span></dt><dd>It did not run this time. The reason is under the name.</dd></div>
+                    <div><dt><span class="pill UNKNOWN">NEVER RUN</span></dt><dd>It has not had its first run yet.</dd></div>
+                    <div><dt><span class="pill MALICIOUS">ERROR</span></dt><dd>The last run failed. The reason is under the name, and it tries again by itself.</dd></div>
+                    <div><dt><span class="pill UNKNOWN">PAUSED</span></dt><dd>You switched it off. Press Resume to start it again.</dd></div>
+                    <div><dt><span class="pill UNKNOWN">NOT CONFIGURED</span></dt><dd>It needs a free key in the .env file.</dd></div>
+                </dl>
+            </details>
+        </section>
 
         <section class="card-section" aria-label="Content collectors">
             <div class="table-toolbar">

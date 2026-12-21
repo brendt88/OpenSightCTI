@@ -56,6 +56,7 @@ async function setConnection(mode) {
         document.getElementById('conn-trouble').hidden = true;
         document.getElementById('gate-toast').hidden = true;
         markGates();
+        if (offline) window.dispatchEvent(new Event('cti-offline'));   // tour.js explains it the first time
     } catch (err) {
         error.textContent = 'Could not switch: is the app still running?';
         error.hidden = false;
@@ -79,3 +80,14 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') document.getElementById('conn').open = false;
 });
 markGates();
+
+// Pages that show running jobs reload themselves, but never while someone is typing or following a guided tour.
+const autoRefresh = document.querySelector('meta[name="auto-refresh"]');
+if (autoRefresh) {
+    setInterval(() => {
+        const el = document.activeElement;
+        const typing = el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName);
+        const filled = [...document.querySelectorAll('.source-add-form input[type="text"]')].some((i) => i.value.trim());
+        if (!typing && !filled && !document.querySelector('.tour-card')) location.reload();
+    }, Number(autoRefresh.content) * 1000);
+}

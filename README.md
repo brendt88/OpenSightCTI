@@ -193,6 +193,11 @@ Open **http://127.0.0.1:5000**. On first start the database is created and seede
 full collection takes roughly 20-30 minutes (GitHub fills in over a few hourly runs, faster with `GITHUB_TOKEN`).
 Watch progress on the **Collection** page.
 
+**New here?** The first time you open the app it offers a guided tour, and each page explains itself the first time you
+visit it. Press **?** at the top of any page to see its tour again.
+To follow something new, open **Collection** and pick a blog, GitHub repository, Telegram channel or Bluesky account:
+**Show me how** walks you through the form.
+
 ### Try SOC mode with the samples
 Switch to **SOC** at the top of the left rail, then paste or upload:
 
@@ -273,6 +278,7 @@ templates/  static/     UI (dark slate design system, left rail, omni-search, in
 - [x] **Exports:** ticket, KQL, SPL, Sigma, CSV, defanged lists
 - [x] **Response playbooks** with optional, evidence-checked AI suggestions
 - [x] **Online / offline switch** with data-age and missing-key hints
+- [x] **Guided tours** for first-time users, on every main page
 - [ ] **Product exposure check:** vendor + product + version → affecting CVEs ranked by KEV / exploit / EPSS
 - [ ] **MITRE ATT&CK tagging** of collected reports
 - [ ] **Pivot graph, watchlists, case workspace**

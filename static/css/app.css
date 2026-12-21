@@ -2628,3 +2628,71 @@ html.is-offline td [data-needs~="internet"]::after { content: none; }   /* table
 }
 .kind-filter a:hover { background: var(--bg-hover); }
 .kind-filter a[aria-current] { border-color: var(--src, var(--text-primary)); background: var(--bg-hover); }
+
+/* ---------- Guided tour ---------- */
+.conn ~ .quota-pill { margin-left: 0; }
+.help-btn {
+    flex-shrink: 0; width: 30px; height: 30px; padding: 0; font: 600 0.9rem var(--font-sans); cursor: pointer;
+    color: var(--text-primary); background: var(--bg-subtle); border: 1px solid var(--border-strong); border-radius: 50%;
+}
+.help-btn:hover { background: var(--bg-hover); }
+.tour-shade { position: fixed; inset: 0; z-index: 70; }
+.tour-shade.dim { background: rgba(5, 9, 18, 0.72); }
+.tour-hole {
+    position: fixed; z-index: 71; pointer-events: none; border: 2px solid var(--accent); border-radius: var(--radius-lg);
+    box-shadow: 0 0 0 9999px rgba(5, 9, 18, 0.72);
+}
+.tour-hole[hidden] { display: none; }
+.tour-card {
+    position: fixed; z-index: 72; width: min(380px, calc(100vw - 28px)); padding: 18px 20px;
+    background: var(--bg-elevated); border: 1px solid var(--border-interactive); border-radius: var(--radius-lg);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+}
+.tour-count { margin-bottom: 4px; font-size: 0.78rem; color: var(--text-secondary); }
+.tour-title { margin: 0 0 6px; font-size: 1.08rem; font-weight: 650; color: var(--text-primary); }
+.tour-text { margin: 0; font-size: 0.9rem; line-height: 1.55; color: var(--text-secondary); }
+.tour-note { margin: 12px 0 0; font-size: 0.78rem; line-height: 1.5; color: var(--text-secondary); }
+.tour-links { display: grid; gap: 8px; margin-top: 14px; }
+.tour-links a { justify-content: center; }
+.tour-sample { margin-top: 12px; }
+.tour-actions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 16px; }
+.tour-actions .btn-primary, .tour-actions .btn-secondary, .tour-sample { height: 34px; }
+.tour-skip { margin-right: auto; }
+.tour-card :focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+.conn-help { margin-top: 8px; font-size: 0.8rem; }
+
+/* ---------- Adding sources: cards, jump links, status help ---------- */
+.add-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.add-card {
+    display: flex; flex-direction: column; gap: 5px; padding: 14px; text-decoration: none; font-size: 0.82rem; line-height: 1.5;
+    color: var(--text-secondary); background: var(--bg-subtle); border: 1px solid var(--border-strong); border-radius: var(--radius-md);
+}
+.add-card:hover { background: var(--bg-hover); border-color: var(--border-interactive); }
+.add-card strong { font-size: 0.92rem; color: var(--text-primary); }
+.add-go { margin-top: auto; padding-top: 6px; font-weight: 600; color: var(--info-text); }
+.status-help { margin-top: 12px; font-size: 0.85rem; color: var(--text-secondary); }
+.status-help summary { cursor: pointer; color: var(--text-primary); }
+.status-help dl { margin: 10px 0 0; }
+.status-help dl > div { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
+.status-help dt { flex: 0 0 150px; }
+.status-help dd { margin: 0; }
+.source-jump { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px; font-size: 0.85rem; }
+.source-jump a {
+    padding: 4px 12px; font-weight: 600; text-decoration: none; color: var(--text-primary);
+    background: var(--bg-subtle); border: 1px solid var(--border-strong); border-radius: 999px;
+}
+.source-jump a:hover { background: var(--bg-hover); }
+#add-rss, #rss, #github, #telegram, #bluesky { scroll-margin-top: calc(var(--topbar-h) + 14px); }
+
+/* "Show me how": help, not an action, so it is smaller and tinted like a link */
+.how-btn {
+    align-self: center;
+    height: 24px;
+    padding: 0 10px;
+    font-size: 0.72rem;
+    color: var(--info-text);
+    background: var(--accent-soft);
+    border-color: var(--info-border);
+    border-radius: 999px;
+}
+.how-btn:hover { background: var(--info-bg); border-color: var(--accent); }

@@ -2,6 +2,7 @@
 import re
 import time
 from datetime import datetime, timezone
+from pathlib import Path
 
 from flask import Flask, request, render_template, g, redirect, url_for, abort, make_response, jsonify
 from flask_limiter import Limiter
@@ -479,6 +480,22 @@ def email_page():
     resp = make_response(render_template("email.html", active_page="email", text=text, filename=filename, r=result, t=t,
                                          export_ctx=export_ctx, lvl=result["headline"][0] if result and not result.get("error") else "UNKNOWN"))
     resp.set_cookie("cti_mode", "soc", **MODE_COOKIE)
+    return resp
+
+
+SAMPLES = {"alert": ("triage", "6_encoded_powershell.txt"), "email": ("email", "1_microsoft_phish.eml")}
+
+
+@app.route("/sample/<name>")
+def sample_text(name):
+    """Made-up examples for the guided tour (fixed list, so no path comes from the URL)."""
+    if name not in SAMPLES:
+        abort(404)
+    path = Path(app.root_path, "samples", *SAMPLES[name])
+    if not path.is_file():
+        abort(404)
+    resp = make_response(path.read_text(encoding="utf-8", errors="replace"))
+    resp.mimetype = "text/plain"
     return resp
 
 
