@@ -177,10 +177,14 @@ function copyExport(btn) {
 
 function downloadExport() {
     const text = document.getElementById('exp-text').value;
-    const type = exportTab === 'csv' ? 'text/csv' : 'text/plain';
+    saveFile(text, `opensightcti-${exportTab}-${new Date().toISOString().slice(0, 10)}.${EXPORT_EXT[exportTab]}`,
+        exportTab === 'csv' ? 'text/csv' : 'text/plain');
+}
+
+function saveFile(text, name, type) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' }));
-    a.download = `opensightcti-${exportTab}-${new Date().toISOString().slice(0, 10)}.${EXPORT_EXT[exportTab]}`;
+    a.download = name;
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);

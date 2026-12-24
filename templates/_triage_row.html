@@ -23,13 +23,13 @@
         {% endif %}
         {% for c in r.context %}<div class="triage-context {{ 'text-warn' if r.victim else 'text-muted' }}">{{ c }}</div>{% endfor %}
     </td>
-    <td class="sync-value-mono text-muted" style="white-space: nowrap;">
-        {% if r.seen_in %}{{ r.seen_in }} source{{ '' if r.seen_in == 1 else 's' }}{% if r.latest %}<div>last {{ r.latest[:10] }}</div>{% endif %}{% else %}—{% endif %}
+    <td class="text-muted" style="white-space: nowrap;">
+        {% if r.seen_in %}<a class="related-link" href="/library?q={{ r.value | urlencode }}" data-inspect="Library" data-inspect-title="{{ r.defanged }}" title="The articles and posts that mention it">{{ r.seen_in }} source{{ '' if r.seen_in == 1 else 's' }}</a>{% if r.latest %}<div>last {{ r.latest[:10] }}</div>{% endif %}{% else %}—{% endif %}
     </td>
     <td>
         <div class="row-actions">
             {% if not r.enriched %}
-                <button type="button" class="btn-secondary triage-enrich" data-needs="internet" onclick="enrichRow(this)"
+                <button type="button" class="btn-secondary btn-go triage-enrich" data-needs="internet" onclick="enrichRow(this)"
                         title="Live lookup in VirusTotal, OTX, Shodan, abuse.ch… (1 VirusTotal call)">Enrich</button>
             {% else %}
                 <a class="btn-secondary" href="/?ioc={{ r.value | urlencode }}" data-inspect="Quick Lookup"

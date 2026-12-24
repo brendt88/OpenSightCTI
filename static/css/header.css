@@ -1,0 +1,88 @@
+/* =====================================================================
+   The bar at the top, the same on every page: page name, search, Online, ?, VirusTotal counter.
+   It has its own colours and font, so it does not depend on whether the page below uses the new design yet.
+   ===================================================================== */
+@font-face { font-family: "IBM Plex Sans"; font-weight: 400; font-display: swap; src: url("../fonts/ibm-plex-sans-400.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 500; font-display: swap; src: url("../fonts/ibm-plex-sans-500.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Sans"; font-weight: 600; font-display: swap; src: url("../fonts/ibm-plex-sans-600.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 400; font-display: swap; src: url("../fonts/ibm-plex-mono-400.woff2") format("woff2"); }
+@font-face { font-family: "IBM Plex Mono"; font-weight: 500; font-display: swap; src: url("../fonts/ibm-plex-mono-500.woff2") format("woff2"); }
+
+.topbar, .topbar-status {
+    --bg-recessed: #0c0e0e;
+    --bg-subtle: #171a1a;
+    --bg-elevated: #1f2323;
+    --bg-hover: #1a1e1e;
+    --border-subtle: #232828;
+    --border-strong: #3a4141;
+    --border-interactive: #5c6565;
+    --text-primary: #e8ebea;
+    --text-secondary: #b4bbb9;
+    --text-muted: #8b9492;
+    --accent: #45b8a9;
+    --accent-solid: #45b8a9;
+    --accent-hover: #5fcbbd;
+    --accent-ring: rgba(69, 184, 169, 0.4);
+    --info-text: #6fcdc0;
+    --danger-text: #f28b80;
+    --warn-text: #e3b04b;
+    --warn-dot: #d99a1c;
+    --ok-dot: #7fa84d;
+    --font-sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", Consolas, monospace;
+    --radius-sm: 2px;
+    --radius-md: 3px;
+    --radius-lg: 3px;
+    font-family: var(--font-sans);
+    font-size: 14px;
+    color: var(--text-primary);
+}
+.topbar-page { font-size: 14px; font-weight: 600; }
+.page-back { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 14px 0 12px; border: 1px solid var(--border-strong); border-radius: 999px; color: inherit; text-decoration: none; white-space: nowrap; transition: background-color 0.15s ease, border-color 0.15s ease; }
+.page-back::before { content: ""; width: 6px; height: 6px; margin-left: 2px; border: solid var(--text-secondary); border-width: 0 0 1.5px 1.5px; transform: rotate(45deg); }
+.page-back:hover { background: var(--bg-elevated); border-color: var(--border-interactive); }
+
+/* Clickable: a light outline, an arrow for the menu, and a fill on hover. The VT counter is not, so it stays plain */
+.topbar .conn-pill, .topbar .help-btn {
+    height: 30px; background: none; border-color: var(--border-strong); border-radius: 999px; font-size: 13px;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.conn-pill { padding: 0 12px; }
+.conn-pill::after { content: ""; width: 5px; height: 5px; margin: -3px 0 0 2px; border: solid var(--text-secondary); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
+.conn[open] > .conn-pill::after { margin-top: 3px; transform: rotate(225deg); }
+.topbar .conn-pill:hover, .topbar .help-btn:hover, .topbar .conn[open] > .conn-pill { background: var(--bg-elevated); border-color: var(--border-interactive); }
+html.is-offline .topbar .conn-pill { color: var(--warn-text); border-color: var(--warn-border); }
+.conn-switch button, .conn-head { font-size: 12px; }
+.conn-text, .conn-list, .conn-keys, .conn-help { font-size: 13px; }
+.conn-switch button[aria-pressed="true"] { color: #07100f; }
+
+.quota-pill { background: none; border-color: transparent; font-size: 13px; }
+.quota-pill:not(.quota-warn):not(.quota-danger) { color: var(--text-secondary); }
+.quota-bar { display: none; }
+
+/* Search (Quick Lookup and CVE pages) */
+.omni-field #omni-input { padding-left: 42px; border-radius: 999px; background: var(--bg-subtle); font-size: 14px; }
+.omni-icon { left: 16px; }
+.omni-kbd { right: 14px; font-size: 12px; }
+.omni .btn-primary, .omni .btn-secondary { border-radius: 999px; font-size: 14px; font-weight: 500; line-height: 1; }
+.omni .btn-primary { padding: 0 20px; border: none; color: #07100f; }
+.omni .btn-secondary { padding: 0 16px; border-color: var(--border-strong); background: none; }
+.omni .btn-secondary:hover { border-color: var(--border-interactive); background: var(--bg-elevated); }
+
+.topbar-status { background: var(--bg-subtle); border-bottom-color: var(--border-subtle); font-size: 13px; color: var(--text-secondary); }
+.topbar-status .loading-timer { font-size: 12px; }
+
+@media (max-width: 640px) {
+    .topbar { column-gap: 8px; min-height: 0; }
+    .quota-pill { padding: 0; }
+    .conn-pill { padding: 0 8px; gap: 5px; }
+    .page-back { gap: 5px; padding: 0 9px 0 7px; }
+}
+
+/* Thin dark scrollbars instead of the bright default ones */
+:root { scrollbar-width: thin; scrollbar-color: #3a4141 transparent; }
+
+/* The box being typed in: a lighter border on every page, no glow */
+:root input:not([type="checkbox"], [type="radio"], [type="file"]):focus,
+:root textarea:focus, :root .extract-textarea:focus, :root .export-field textarea:focus,
+:root select:focus { outline: none; border-color: var(--text-muted); box-shadow: none; }

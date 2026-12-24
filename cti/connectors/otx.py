@@ -1,4 +1,5 @@
 """AlienVault OTX connector."""
+import re
 from urllib.parse import quote
 
 import requests
@@ -7,6 +8,14 @@ from ..config import OTX_API_KEY
 from ..models import Sighting
 from .. import net
 from .base import Connector, register
+
+
+_NO_NAME = re.compile(r"\s*(?:unknown|unspecified|unattributed|unidentified|none|n/?a|tbd|-+)\b", re.I)
+
+
+def named_actors(names) -> list:
+    """Real actor names only. People also type "Unknown APT Group(s)" there, which attributes it to nobody."""
+    return sorted({n.strip() for n in names or [] if n and n.strip() and not _NO_NAME.match(n)})
 
 
 def query_alienvault_otx(ioc_type: str, ioc_value: str):
@@ -79,7 +88,7 @@ def query_alienvault_otx(ioc_type: str, ioc_value: str):
                         if isinstance(det, str):
                             av_detections.append(f"{plugin_name}: {det}")
 
-        adversaries = sorted({p.get("adversary") for p in raw_pulses if p.get("adversary")})
+        adversaries = named_actors({p.get("adversary") for p in raw_pulses})
         malware_families = sorted({
             mf.get("display_name") if isinstance(mf, dict) else str(mf)
             for p in raw_pulses

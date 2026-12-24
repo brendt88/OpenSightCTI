@@ -81,9 +81,9 @@ def compute_risk_score(report: dict) -> dict:
             family = ", ".join(tf.get("malware", [])[:3]) or "unattributed malware"
             is_c2 = any("command" in (t or "").lower() or "c&c" in (t or "").lower() for t in tf.get("threat_types", []))
             if is_c2:
-                add(40, "ThreatFox", f"Listed as a {family} command-and-control server")
+                add(40, "ThreatFox", f"Listed as a command-and-control server ({family})")
             else:
-                add(35, "ThreatFox", f"Listed as a {family} indicator")
+                add(35, "ThreatFox", f"Listed as a malware indicator ({family})")
 
     # --- URLhaus ---
     uh = feeds.get("urlhaus") or {}

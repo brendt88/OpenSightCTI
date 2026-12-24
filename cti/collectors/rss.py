@@ -17,6 +17,9 @@ class RSSCollector(Collector):
     def on_manual_run(self):
         rss.mark_all_due()
 
+    def due_ids(self):
+        return {s["id"] for s in rss.due_feeds()}
+
     def run(self, ctx):
         rss.ensure_seeded()
         feeds = rss.due_feeds()
@@ -25,7 +28,7 @@ class RSSCollector(Collector):
         budget = {"pages": rss.MAX_PAGE_FETCHES_PER_RUN}
         retention = get_retention_days()
         checked = failed = new = iocs = pages = backlog = 0
-        for feed in feeds:
+        for feed in ctx.each(feeds):
             if not ctx.time_left():
                 backlog += 1
                 continue

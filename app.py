@@ -1,10 +1,12 @@
 """Flask web layer for the OpenSightCTI. Business logic lives in the cti/ package."""
+import json
 import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 
 from flask import Flask, request, render_template, g, redirect, url_for, abort, make_response, jsonify
+from markupsafe import Markup
 from flask_limiter import Limiter
 from flask_limiter.util import get_remote_address
 from flask_limiter.errors import RateLimitExceeded
@@ -12,17 +14,21 @@ from flask_limiter.errors import RateLimitExceeded
 from cti.config import VT_LIMIT, DAILY_QUOTA_LIMIT
 from cti.db import (
     init_db, save_cached_report, get_daily_usage_count, get_intel_profile, bulk_observable_status,
+    recent_lookups,
+    save_cve_lookup,
 )
 from cti.extract import extract_iocs
 from cti.feeds import match_many, describe as describe_feed_match, feed_counts, local_coverage
 from cti.indicators import classify_and_validate_ioc
 from cti.enrichment import fetch_report, saved_report, backfill_intel_from_cache
+from cti import pagereport, rdap
 from cti.ai_report import CTI_REPORT_TEMPLATES, generate_gemini_cti_report
 from cti.scoring import compute_risk_score
-from cti import connectivity, scheduler, rss, library, github, telegram, bluesky, triage, decoder, emailcheck
+from cti import connectivity, scheduler, rss, library, github, telegram, bluesky, triage, decoder, emailcheck, webguard, dashboard, relevance
 from cti import export as soc_export
+from cti.files import files_in, to_hunt
 from cti import soc_draft
-from cti import playbooks as soc_playbooks
+from cti import keep, playbooks as soc_playbooks
 from cti.lang import LANG_NAMES
 from cti.exploits import annotate_vuln_intel, dataset_counts as exploit_counts
 from cti.cve_intel import parse_cve_id, cve_profile
@@ -32,6 +38,7 @@ from cti.collectors import REGISTRY as COLLECTORS
 from cti.collectors import store as collector_store
 
 app = Flask(__name__)
+webguard.init(app)   # first, so its checks run before everything else
 limiter = Limiter(get_remote_address, app=app, storage_uri="memory://")
 
 
@@ -66,8 +73,6 @@ def connection_status() -> dict:
 # --- ONLINE / OFFLINE ---
 @app.route("/connection", methods=["POST"])
 def set_connection():
-    if request.headers.get("Sec-Fetch-Site") == "cross-site":   # another website must not flip the switch
-        abort(403)
     mode = request.form.get("mode")
     if mode not in ("online", "offline"):
         abort(400)
@@ -144,14 +149,37 @@ def render_dashboard(active_page, status=200, **kw):
         daily_limit=DAILY_QUOTA_LIMIT,
     )
     ctx.update(kw)
+    if request.method == "POST":   # refreshing then shows the saved result: no form question, no new lookup or Gemini call
+        value = ctx["submitted_value"] if len(ctx["submitted_value"] or "") <= 2000 else ""
+        args = {"ioc": value, **({"report_mode": ctx["selected_mode"]} if active_page == "report" else {})} if value else {}
+        ctx["refresh_url"] = url_for("report_page" if active_page == "report" else "index", **args)
     if ctx["report"]:
         _annotate_exploits(ctx["report"])
     ctx["risk"] = compute_risk_score(ctx["report"]) if ctx["report"] else None
     r = ctx["report"]
+    if r:
+        ctx["whois_gap"] = rdap.incomplete(r["ioc_type"].split(" ")[0].lower(), r.get("whois") or {})
     if r and (r.get("offline") or r.get("stale")):   # no fresh live answers: show what the saved lists cover, with dates
         ctx["local_lists"] = local_coverage(r["ioc_type"].split(" ")[0].lower(),
                                             ((r.get("sources") or {}).get("blocklists") or {}).get("matches", []))
+    if active_page == "lookup" and not r:
+        ctx["recent"] = _lookup_rows(recent_lookups())
+        ctx["offline"] = connectivity.is_offline()
     return render_template("dashboard.html", **ctx), status
+
+
+def _lookup_rows(saved):
+    rows = []
+    for x in saved:
+        if "cve" in x:   # CVEs have a CVSS score out of 10, not a risk score out of 100
+            cvss = x["cvss"]
+            level = "MALICIOUS" if (cvss or 0) >= 9 else "SUSPICIOUS" if (cvss or 0) >= 7 else "UNKNOWN"
+            risk = {"score": "—" if cvss is None else cvss, "level": level, "label": (x["severity"] or "score").lower()}
+            rows.append({"value": x["cve"], "type": "cve", "risk": risk, "at": x["at"]})
+        else:
+            rows.append({"value": x["report"]["ioc_value"], "type": x["report"]["ioc_type"].split(" ")[0].lower(),
+                         "risk": compute_risk_score(x["report"]), "at": x["at"]})
+    return rows
 
 
 def _annotate_exploits(report):
@@ -180,6 +208,8 @@ def index():
         submitted = request.args.get("ioc", "")
 
     if submitted and parse_cve_id(submitted):
+        if request.method == "POST":   # typed by the analyst, not a link or preview
+            save_cve_lookup(parse_cve_id(submitted))
         return redirect(url_for("cve_page", cve_id=parse_cve_id(submitted)))
     if submitted:
         ioc_type, clean_ioc, val_error = classify_and_validate_ioc(submitted)
@@ -215,7 +245,11 @@ def report_page():
 
     if submitted:
         ioc_type, clean_ioc, val_error = classify_and_validate_ioc(submitted)
-        if val_error:
+        if parse_cve_id(submitted):
+            cve = parse_cve_id(submitted)
+            error = Markup('Reports cover IP addresses, domains, links and file hashes. For a CVE, use Quick Lookup: '
+                           '<a class="related-link" href="{}">open {}</a>').format(url_for("cve_page", cve_id=cve), cve)
+        elif val_error:
             error = val_error
         else:
             cache_key = f"{ioc_type}:{clean_ioc}"
@@ -224,12 +258,13 @@ def report_page():
             else:
                 report = saved_report(ioc_type, clean_ioc)
                 if report is None:
-                    error = "No cached data for this indicator yet. Run a Quick Lookup first, or click Generate CTI Draft."
+                    error = "No saved lookup for this yet. Press Generate Draft to look it up and write the report."
 
             if report:
                 intel = get_intel_profile(ioc_type, clean_ioc)
                 briefs = report.setdefault("ai_briefs", {})
-                if selected_mode in briefs:
+                again = request.method == "POST" and request.form.get("redraft") == "1"
+                if selected_mode in briefs and not again:
                     ai_result = dict(briefs[selected_mode])
                     ai_result["from_ai_cache"] = True
                 elif request.method == "POST":  # only call Gemini on explicit button press
@@ -240,9 +275,40 @@ def report_page():
                     if ai_result.get("ok"):
                         briefs[selected_mode] = ai_result
                         save_cached_report(cache_key, report, log_vt_usage=False)
+                    elif selected_mode in briefs:   # a failed second try keeps the draft you had
+                        ai_result = {**briefs[selected_mode], "from_ai_cache": True, "again_error": ai_result.get("error")}
 
     return render_dashboard("report", report=report, error=error, ai_result=ai_result, intel=intel,
                             submitted_value=submitted, selected_mode=selected_mode)
+
+
+# --- REFRESHING A PAGE THAT TAKES INPUT ---
+def _page_input() -> dict:
+    """What was submitted, or (after a refresh) what was submitted before. Kept in memory only: see cti/keep.py.
+    Always has form, filename, raw (an uploaded file) and page_args for the template."""
+    if request.method == "POST":
+        upload = request.files.get("eml")
+        name = upload.filename if upload and upload.filename else None
+        entry = {"form": request.form.to_dict(), "filename": name,
+                 "raw": upload.read(emailcheck.MAX_BYTES + 1) if name else None}
+        code = keep.put(request.endpoint, **entry)
+        return {**entry, "page_args": {"kept_code": code, "refresh_url": url_for(request.endpoint, r=code)}}
+    code = request.args.get("r", "")
+    entry = keep.get(request.endpoint, code) if code else None
+    if entry:
+        return {**entry, "page_args": {"kept_code": code, "kept_state": json.loads(entry["state"] or "null")}}
+    return {"form": {}, "filename": None, "raw": None, "page_args": {"kept_gone": bool(code)}}
+
+
+@app.route("/soc/keep/<code>", methods=["POST"])
+def keep_state(code):
+    """Ticks, notes and the built ticket, so a refresh does not lose them. Memory only."""
+    if (request.content_length or 0) > keep.MAX_STATE:
+        abort(make_response("Too much data.", 413))
+    state = _posted_json()
+    if not isinstance(state, dict):
+        abort(make_response("Expected a JSON object.", 400))
+    return jsonify(ok=keep.set_state(code, json.dumps(state)))
 
 
 # --- BULK EXTRACT ---
@@ -253,10 +319,15 @@ EXTRACT_GROUPS = [
 ]
 
 
+MAX_FILTERED_ROWS = 500   # rows shown under "Filtered out": tens of thousands would freeze the browser
+
+
 def _split_context(item: dict) -> dict:
     """Split the context snippet around the indicator so the template can highlight it (no |safe)."""
     ctx, needle = item["context"], item["value"]
     idx = ctx.lower().find(needle.lower())
+    if idx < 0 and item["type"] == "attack":     # written as T1059/001 in a link
+        idx = ctx.find(needle.replace(".", "/"))
     if idx < 0:
         item.update(ctx_pre=ctx, ctx_match="", ctx_post="")
     else:
@@ -284,11 +355,12 @@ def analyze_text(text: str, ignore_domains=(), max_rows_per_group: int = None):
         if rows:
             # Very large IOC files: show the first N on screen (copy/CSV export still includes everything)
             shown = rows[:max_rows_per_group] if max_rows_per_group else rows
-            groups.append({"key": key, "label": label, "rows": shown, "total": len(rows), "hidden": len(rows) - len(shown)})
-    suppressed = [i.to_dict() for i in result.suppressed]
+            groups.append({"key": key, "label": label, "rows": shown, "total": len(rows), "hidden": len(rows) - len(shown),
+                           "listed": sum(1 for d in rows if d["listed_bad"])})
+    suppressed = [i.to_dict() for i in result.suppressed[:MAX_FILTERED_ROWS]]
     export = [{"type": d["type"], "value": d["value"], "defanged": d["defanged"], "count": d["count"]} for d in kept]
     summary = {
-        "kept": len(kept), "suppressed": len(suppressed), "counts": result.counts(),
+        "kept": len(kept), "suppressed": len(result.suppressed), "counts": result.counts(),
         "known": sum(1 for d in kept if d["known"]),
         "listed": sum(1 for d in kept if d["listed_bad"]),
         "feeds_loaded": sum(1 for n in feed_counts().values() if n),
@@ -300,12 +372,12 @@ def analyze_text(text: str, ignore_domains=(), max_rows_per_group: int = None):
 
 @app.route("/extract", methods=["GET", "POST"])
 def extract_page():
-    text = request.form.get("text", "") if request.method == "POST" else ""
-    ignore = request.form.get("ignore_domains", "") if request.method == "POST" else ""
+    given = _page_input()
+    text, ignore = given["form"].get("text", ""), given["form"].get("ignore_domains", "")
     analysis = {"groups": [], "suppressed": [], "summary": None, "export": []}
     if text.strip():
-        analysis = analyze_text(text, [d for d in re.split(r"[,\s]+", ignore) if d])
-    return render_template("extract.html", active_page="extract", text=text, ignore_domains=ignore, **analysis)
+        analysis = analyze_text(text, [d for d in re.split(r"[,\s]+", ignore) if d], max_rows_per_group=500)
+    return render_template("extract.html", active_page="extract", text=text, ignore_domains=ignore, **analysis, **given["page_args"])
 
 
 # --- SOC MODE ---
@@ -317,26 +389,91 @@ def switch_mode(mode):
     """Threat Intel / SOC switch: remembers the choice for shared pages (Quick Lookup, Library)."""
     if mode not in ("ti", "soc"):
         abort(404)
-    resp = redirect("/soc/triage" if mode == "soc" else "/")
+    resp = redirect("/soc/triage" if mode == "soc" else "/dashboard")
     resp.set_cookie("cti_mode", mode, **MODE_COOKIE)
     return resp
+
+
+@app.route("/dashboard")
+def dashboard_page():
+    """What is new in the followed sources. Saved data only, no API calls."""
+    choices = dashboard.source_choices()
+    cfg = dashboard.load(choices)
+    boxes = dashboard.arrange(cfg)
+    data = dashboard.build(cfg, choices)
+    if "lookups" in data:
+        data["lookups"] = _lookup_rows(data["lookups"])
+    return render_template("overview.html", active_page="dashboard", cfg=cfg, boxes=boxes, data=data, choices=choices,
+                           panels=dashboard.PANELS, periods=dashboard.PERIODS, max_topics=dashboard.MAX_TOPICS,
+                           labels=_source_labels(), offline=connectivity.is_offline())
+
+
+@app.route("/dashboard/<panel>")
+def dashboard_list(panel):
+    """"See all": every result behind one dashboard panel, and the articles they came from."""
+    if panel not in dashboard.LISTS:
+        abort(404)
+    choices = dashboard.source_choices()
+    cfg = dashboard.load(choices)
+    days = request.args.get("days", "")
+    if days in ("1", "7", "30"):       # for this page only: the dashboard keeps its own period
+        cfg["days"] = int(days)
+    ioc_type = request.args.get("type", "")
+    data = dashboard.see_all(panel, cfg, choices, ioc_type, request.args.get("topic", ""))
+    return render_template("dashboard_list.html", active_page="dashboard", panel=panel, title=dashboard.PANELS[panel][0], cfg=cfg,
+                           ioc_type=ioc_type if ioc_type in dashboard.IOC_TYPES else "", periods=dashboard.PERIODS,
+                           max_found=dashboard.MAX_FOUND, labels=_source_labels(), **data)
+
+
+@app.route("/dashboard/settings", methods=["POST"])
+def dashboard_settings():
+    if request.form.get("reset"):
+        if request.form["reset"] == "layout":
+            dashboard.save({"layout": {}}, dashboard.source_choices())
+        else:
+            dashboard.reset()
+        return redirect(url_for("dashboard_page"))
+    days = request.form.get("days", "")
+    dashboard.save({
+        "panels": request.form.getlist("panels"),
+        "sources": request.form.getlist("sources") if request.form.get("follow") == "some" else [],
+        "topics": request.form.get("topics", "").split(","),
+        "days": int(days) if days in ("1", "7", "30") else None,
+        "english": request.form.get("english") == "1",
+    }, dashboard.source_choices())
+    return redirect(url_for("dashboard_page"))
+
+
+@app.route("/dashboard/layout", methods=["POST"])
+def dashboard_layout():
+    """Saves panel positions and sizes after a drag."""
+    sent = request.get_json(silent=True)
+    if not isinstance(sent, dict):
+        return jsonify(error="Expected a layout"), 400
+    choices = dashboard.source_choices()
+    dashboard.save({"layout": {**dashboard.load(choices)["layout"], **sent}}, choices)
+    return jsonify(ok=True)
 
 
 @app.route("/soc/triage", methods=["GET", "POST"])
 def triage_page():
     """Paste anything; get a verdict for every indicator from local intelligence (no API calls).
-    The pasted text is not stored."""
-    text = request.form.get("text", "") if request.method == "POST" else ""
-    ignore = request.form.get("ignore_domains", "") if request.method == "POST" else ""
+    The pasted text is never written to disk."""
+    given = _page_input()
+    text, ignore = given["form"].get("text", ""), given["form"].get("ignore_domains", "")
     result = triage.triage(text, [d for d in re.split(r"[,\s]+", ignore) if d]) if text.strip() else None
-    first_line = next((l.strip() for l in text.splitlines() if l.strip() and l.strip() not in "{}[]"), "")
+    first_line = next((l.strip() for l in text.splitlines() if re.search(r"\w\w", l)), "")   # not brackets or a ===== line
     export_ctx = {"kind": "triage", "title": _alert_title(text) or first_line[:100], "asset": soc_export.alert_asset(text),
                   "signals": soc_playbooks.text_signals(text),
                   "org_domains": [d.strip() for d in re.split(r"[\s,;]+", ignore or "") if d.strip()]}
     if "email" in export_ctx["signals"]:
         export_ctx["email"] = _pasted_email(text)
+    files = files_in(text, result["decoded"]["decoded_text"] if result["decoded"]["layers"] else "") if result else []
+    export_ctx["files"] = to_hunt(files)
+    # Nothing to respond to: no playbook or ticket, unless the analyst says it is an alert after all
+    kind = relevance.assess(text, result, export_ctx["signals"]) if result and not given["form"].get("force") else "alert"
     resp = make_response(render_template("triage.html", active_page="triage", text=text, ignore_domains=ignore,
-                                         t=result, export_ctx=export_ctx, lvl=result["headline"][0] if result else "UNKNOWN"))
+                                         t=result, files=files, export_ctx=export_ctx, kind=kind, words=len(text.split()), lvl=result["headline"][0] if result else "UNKNOWN", **given["page_args"]))
     resp.set_cookie("cti_mode", "soc", **MODE_COOKIE)
     return resp
 
@@ -344,10 +481,11 @@ def triage_page():
 @app.route("/soc/decode", methods=["GET", "POST"])
 def decode_page():
     """Decode PowerShell -Enc, Base64, hex, %-encoding... layer by layer, and flag what the commands do.
-    Pure text processing: nothing is executed, fetched or stored."""
-    text = request.form.get("text", "") if request.method == "POST" else ""
+    Pure text processing: nothing is executed, fetched or saved."""
+    given = _page_input()
+    text = given["form"].get("text", "")
     resp = make_response(render_template("decode.html", active_page="decode", text=text,
-                                         d=decoder.decode(text) if text.strip() else None))
+                                         d=decoder.decode(text) if text.strip() else None, **given["page_args"]))
     resp.set_cookie("cti_mode", "soc", **MODE_COOKIE)
     return resp
 
@@ -374,66 +512,74 @@ def _pasted_email(text: str) -> dict:
 
 def _alert_title(text: str) -> str:
     """A ticket title from common alert fields (rule / title / alert name), if the paste has one."""
-    m = re.search(r'(?im)^\s*"?(?:rule_?name|rule|title|alert_?name|alert|signature)"?\s*[:=]\s*"?([^"\n,{}]{6,120})', text or "")
+    m = re.search(r'(?im)^[ \t]*"?(?:rule_?name|rule|title|alert_?name|alert|signature)"?\s*[:=]\s*"?([^"\n,{}]{6,120})', text or "") \
+        or re.search(r'(?i)Name=["\']RuleName["\']>\s*([^<=\n]{6,120})<', text or "")   # Sysmon XML
     return m.group(1).strip() if m else ""
+
+
+def _posted_json():
+    """The request body as JSON; None if it is not JSON or nested absurdly deep."""
+    try:
+        return request.get_json(silent=True)
+    except RecursionError:
+        return None
+
+
+def _posted_context() -> dict:
+    """The page's current results as JSON, with every field forced to its expected type (cti/webguard.py)."""
+    if (request.content_length or 0) > 2_000_000:
+        abort(make_response("Too much data.", 413))
+    ctx = _posted_json()
+    if not isinstance(ctx, dict):
+        abort(make_response("Expected a JSON object.", 400))
+    return webguard.clean_context(ctx)
+
+
+def _only_a_preview() -> bool:
+    """Previews send nothing to Gemini, so they do not count towards its limit."""
+    ctx = _posted_json()
+    return not (isinstance(ctx, dict) and ctx.get("send"))
 
 
 @app.route("/soc/export", methods=["POST"])
 def soc_export_route():
     """Ticket text + KQL / SPL / Sigma / CSV / defanged list, templated from the page's current results. Not stored."""
-    if (request.content_length or 0) > 2_000_000:
-        return "Too much data to export.", 413
-    ctx = request.get_json(silent=True)
-    if not isinstance(ctx, dict):
-        return "Expected a JSON object.", 400
-    for key in ("rows", "behaviours", "findings"):
-        if not isinstance(ctx.get(key, []), list):
-            return f"'{key}' must be a list.", 400
-        ctx[key] = [x for x in ctx.get(key, []) if isinstance(x, dict)]
-    if not isinstance(ctx.get("email"), (dict, type(None))):
-        ctx["email"] = None
-    return jsonify(soc_export.build_all(ctx))
+    return jsonify(soc_export.build_all(_posted_context()))
+
+
+@app.route("/export/page", methods=["POST"])
+def export_page_route():
+    """The Export button of every results page: safe blocks to print as PDF, and a Markdown file. Not stored."""
+    if (request.content_length or 0) > pagereport.MAX_BYTES:
+        abort(make_response("This result is too big to export.", 413))
+    data = _posted_json()
+    if not isinstance(data, dict):
+        abort(make_response("Expected a JSON object.", 400))
+    ctx = data.get("ctx") if isinstance(data.get("ctx"), dict) else {}
+    return jsonify(pagereport.build(data, webguard.clean_context(ctx)))
 
 
 @app.route("/soc/playbook", methods=["POST"])
 def soc_playbook_route():
     """Suggested response playbook for the page's current results (local templating, nothing stored)."""
-    if (request.content_length or 0) > 2_000_000:
-        return "Too much data.", 413
-    ctx = request.get_json(silent=True)
-    if not isinstance(ctx, dict):
-        return "Expected a JSON object.", 400
-    for key in ("rows", "behaviours", "findings", "signals"):
-        ctx[key] = ctx.get(key) if isinstance(ctx.get(key), list) else []
+    ctx = _posted_context()
     chosen = ctx.get("playbook_id") if isinstance(ctx.get("playbook_id"), str) else None
     return jsonify(soc_playbooks.recommend(ctx, chosen))
 
 
 @app.route("/soc/playbook/suggest", methods=["POST"])
-@limiter.limit("3 per minute; 40 per day", methods=["POST"], exempt_when=lambda: not (request.get_json(silent=True) or {}).get("send"))
+@limiter.limit("3 per minute; 40 per day", methods=["POST"], exempt_when=_only_a_preview)
 def soc_playbook_suggest_route():
     """Optional Gemini extra steps. send=false returns only the preview of what would be sent (no outside call)."""
-    if (request.content_length or 0) > 2_000_000:
-        return "Too much data.", 413
-    ctx = request.get_json(silent=True)
-    if not isinstance(ctx, dict):
-        return "Expected a JSON object.", 400
-    for key in ("rows", "behaviours", "findings"):
-        ctx[key] = [x for x in ctx.get(key, []) if isinstance(x, dict)] if isinstance(ctx.get(key), list) else []
+    ctx = _posted_context()
     return jsonify(soc_draft.suggest(ctx, send=bool(ctx.get("send"))))
 
 
 @app.route("/soc/draft", methods=["POST"])
-@limiter.limit("3 per minute; 40 per day", methods=["POST"], exempt_when=lambda: not (request.get_json(silent=True) or {}).get("send"))
+@limiter.limit("3 per minute; 40 per day", methods=["POST"], exempt_when=_only_a_preview)
 def soc_draft_route():
     """Explicit-click Gemini narrative. Only minimised, defanged findings are sent (see cti/soc_draft.py)."""
-    if (request.content_length or 0) > 2_000_000:
-        return "Too much data.", 413
-    ctx = request.get_json(silent=True)
-    if not isinstance(ctx, dict):
-        return "Expected a JSON object.", 400
-    for key in ("rows", "behaviours", "findings"):
-        ctx[key] = [x for x in ctx.get(key, []) if isinstance(x, dict)] if isinstance(ctx.get(key), list) else []
+    ctx = _posted_context()
     return jsonify(soc_draft.draft(ctx, send=bool(ctx.get("send"))))
 
 
@@ -441,17 +587,18 @@ def soc_draft_route():
 def email_page():
     """Paste a raw email (or upload the .eml): sender identity, SPF/DKIM/DMARC, delivery path, red flags, and a
     verdict for every sender domain, originating IP, link and attachment. Nothing is stored or opened."""
-    text, filename, raw = "", None, None
-    if request.method == "POST":
-        upload = request.files.get("eml")
-        if upload and upload.filename:
-            filename = upload.filename
-            raw = upload.read(emailcheck.MAX_BYTES + 1)
-        else:
-            text = request.form.get("text", "")
-            raw = text if text.strip() else None
+    text, filename, raw, problem = "", None, None, None
+    given = _page_input()
+    if given["filename"]:
+        filename, raw = given["filename"], given["raw"]
+        problem = emailcheck.upload_problem(filename, raw[:200])
+    else:
+        text = given["form"].get("text", "")
+        raw = text if text.strip() else None
     result, t = None, None
-    if raw:
+    if problem:
+        result = {"error": problem}
+    elif raw:
         if len(raw) > emailcheck.MAX_BYTES:
             result = {"error": "The email is larger than 10 MB."}
         else:
@@ -459,7 +606,7 @@ def email_page():
         if not result.get("error"):
             emailcheck.add_network_context(result)   # domain ages (RDAP) + who runs the originating IP
             t = triage.triage(result["triage_text"])
-            for row in t["rows"]:
+            for row in t["rows"] + t["known"]:
                 row["roles"] = result["roles"].get(row["value"].lower(), [])
             level, text_v = result["verdict"]
             if t["counts"]["MALICIOUS"]:
@@ -478,7 +625,7 @@ def email_page():
                       # the recipients' domain is (almost always) your organisation's: masked before any Gemini call
                       "org_domains": sorted({a.split("@")[1].lower() for a in re.findall(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", i["to"] or "")})}
     resp = make_response(render_template("email.html", active_page="email", text=text, filename=filename, r=result, t=t,
-                                         export_ctx=export_ctx, lvl=result["headline"][0] if result and not result.get("error") else "UNKNOWN"))
+                                         export_ctx=export_ctx, lvl=result["headline"][0] if result and not result.get("error") else "UNKNOWN", **given["page_args"]))
     resp.set_cookie("cti_mode", "soc", **MODE_COOKIE)
     return resp
 
@@ -514,7 +661,9 @@ def triage_enrich():
     _annotate_exploits(report)
     own = [d for d in re.split(r"[,\s]+", request.form.get("own", "")) if d][:20]
     row = triage.live_row(request.form.get("type"), request.form.get("value"), report, own)
-    return render_template("_triage_row.html", r=row)
+    # A well-known site stays in its own section unless the lookup found something bad
+    keep = request.form.get("known") == "1" and row["about"]
+    return render_template("_known_row.html" if keep else "_triage_row.html", r=row)
 
 
 # --- SOURCES (managed feed list) ---
@@ -540,25 +689,22 @@ def sources_page():
     repos = github.list_repos()
     channels = telegram.list_channels()
     bsky = bluesky.list_sources()
+    jobs = scheduler.progress()["jobs"]
     return render_template(
         "sources.html", active_page="sources",
         bsky=[b for b in bsky if not tag or tag in b["tag_list"]], bsky_total=len(bsky), bsky_roles=bluesky.ROLES,
-        bsky_state=collector_store.get_state("bluesky"), bsky_running=scheduler.current() == "bluesky",
+        bsky_state=collector_store.get_state("bluesky"),
         bsky_login=bluesky.login_configured(), bsky_suggestions=bluesky.suggested_accounts(),
         channels=[c for c in channels if not tag or tag in c["tag_list"]], channel_total=len(channels),
         tg_state=collector_store.get_state("telegram"), tg_dir_state=collector_store.get_state("telegram_directory"),
-        tg_running=scheduler.current() in ("telegram", "telegram_directory"), tg_roles=telegram.ROLES,
+        tg_roles=telegram.ROLES,
         suggestions=telegram.list_suggestions(), suggestion_total=telegram.suggestion_count(),
         directory_size=telegram.directory_size(),
         repos=[r for r in repos if not tag or tag in r["tag_list"]], repo_total=len(repos),
         gh_state=collector_store.get_state("github_repos"), gh_rate=github.rate_status(),
-        gh_running=scheduler.current() == "github_repos",
         feeds=[f for f in feeds if not tag or tag in f["tag_list"]], feed_total=len(feeds), all_tags=all_tags,
         tag=tag, notice=request.args.get("notice", ""), rss_state=state,
-        rss_running=scheduler.current() == "rss",
-        flagged=sum(1 for x in feeds + repos + channels + bsky if x["flags"] and x["enabled"]),
-        busy=scheduler.current() in ("rss", "github_repos", "telegram", "telegram_directory", "bluesky")
-        or scheduler.has_pending(),
+        jobs=jobs, running=scheduler.current(), busy=any(n in jobs for n in ("rss", "github_repos", "telegram", "bluesky")),
     )
 
 
@@ -579,18 +725,20 @@ def sources_rss_action(feed_id, action):
     if action == "toggle":
         enable = request.form.get("enabled") == "1"
         rss.set_enabled(feed_id, enable)
+        if enable:
+            scheduler.resume_source("rss", feed_id)
         return _back_to_sources(f"{feed['label']} {'resumed' if enable else 'paused'}.")
     if action == "fulltext":
         on = request.form.get("full_text") == "1"
         rss.set_full_text(feed_id, on)
-        return _back_to_sources(f"{feed['label']}: full article fetching {'on' if on else 'off'}.")
+        return _back_to_sources(f"{feed['label']}: saves {'full articles' if on else 'the feed text only'} from now on.")
     if action == "tags":
         rss.set_tags(feed_id, request.form.get("tags", ""))
         return _back_to_sources(f"{feed['label']}: tags saved.")
     if action == "check":
         rss.mark_due(feed_id)
         scheduler.trigger("rss")
-        return _back_to_sources(f"Checking {feed['label']} now. This page refreshes until it finishes.")
+        return _back_to_sources(f"Checking {feed['label']} now. This page updates by itself until it finishes.")
     if action == "delete":
         rss.delete_feed(feed_id)
         return _back_to_sources(f"Removed {feed['label']}. Articles already collected stay in the Library.")
@@ -620,6 +768,8 @@ def sources_github_action(repo_id, action):
     if action == "toggle":
         enable = request.form.get("enabled") == "1"
         github.set_enabled(repo_id, enable)
+        if enable:
+            scheduler.resume_source("github_repos", repo_id)
         return _back_to_repos(f"{repo['label']} {'resumed' if enable else 'paused'}.")
     if action == "tags":
         github.set_tags(repo_id, request.form.get("tags", ""))
@@ -627,7 +777,7 @@ def sources_github_action(repo_id, action):
     if action == "check":
         github.mark_due(repo_id)
         scheduler.trigger("github_repos")
-        return _back_to_repos(f"Checking {repo['label']} now. This page refreshes until it finishes.")
+        return _back_to_repos(f"Checking {repo['label']} now. This page updates by itself until it finishes.")
     if action == "delete":
         github.delete_repo(repo_id)
         return _back_to_repos(f"Stopped watching {repo['label']}. Files already collected stay in the Library.")
@@ -655,7 +805,7 @@ def sources_telegram_check_all():
     telegram.mark_all_due()
     scheduler.trigger("telegram_directory")
     scheduler.trigger("telegram")
-    return _back_to_channels("Checking every channel and re-syncing the deepdarkCTI list. This page refreshes until it finishes.")
+    return _back_to_channels("Checking every channel and re-syncing the deepdarkCTI list. This page updates by itself until it finishes.")
 
 
 @app.route("/sources/telegram/suggestion", methods=["POST"])
@@ -681,6 +831,8 @@ def sources_telegram_action(channel_id, action):
     if action == "toggle":
         enable = request.form.get("enabled") == "1"
         telegram.set_enabled(channel_id, enable)
+        if enable:
+            scheduler.resume_source("telegram", channel_id)
         return _back_to_channels(f"{name} {'resumed' if enable else 'paused'}.")
     if action == "tags":
         telegram.set_tags(channel_id, request.form.get("tags", ""))
@@ -692,7 +844,7 @@ def sources_telegram_action(channel_id, action):
     if action == "check":
         telegram.mark_due(channel_id)
         scheduler.trigger("telegram")
-        return _back_to_channels(f"Checking {name} now. This page refreshes until it finishes.")
+        return _back_to_channels(f"Checking {name} now. This page updates by itself until it finishes.")
     if action == "delete":
         telegram.delete_channel(channel_id)
         return _back_to_channels(f"Removed {name}. Posts already collected stay in the Library.")
@@ -722,7 +874,7 @@ def sources_bluesky_add():
 def sources_bluesky_check_all():
     bluesky.mark_all_due()
     scheduler.trigger("bluesky")
-    return _back_to_bluesky("Checking every Bluesky account and search. This page refreshes until it finishes.")
+    return _back_to_bluesky("Checking every Bluesky account and search. This page updates by itself until it finishes.")
 
 
 @app.route("/sources/bluesky/suggestion", methods=["POST"])
@@ -748,6 +900,8 @@ def sources_bluesky_action(source_id, action):
     if action == "toggle":
         enable = request.form.get("enabled") == "1"
         bluesky.set_enabled(source_id, enable)
+        if enable:
+            scheduler.resume_source("bluesky", source_id)
         return _back_to_bluesky(f"{name} {'resumed' if enable else 'paused'}.")
     if action == "tags":
         bluesky.set_tags(source_id, request.form.get("tags", ""))
@@ -759,7 +913,7 @@ def sources_bluesky_action(source_id, action):
     if action == "check":
         bluesky.mark_due(source_id)
         scheduler.trigger("bluesky")
-        return _back_to_bluesky(f"Checking {name} now. This page refreshes until it finishes.")
+        return _back_to_bluesky(f"Checking {name} now. This page updates by itself until it finishes.")
     if action == "delete":
         bluesky.delete_source(source_id)
         return _back_to_bluesky(f"Removed {name}. Posts already collected stay in the Library.")
@@ -773,16 +927,17 @@ def library_page():
     source = request.args.get("source", "")
     iocs_only = request.args.get("iocs") == "1"
     lang = request.args.get("lang", "")
+    partial = request.args.get("partial") == "1"
     try:
-        page = max(1, int(request.args.get("page", "1")))
+        page = min(max(1, int(request.args.get("page", "1"))), 1_000_000)
     except ValueError:
         page = 1
-    rows, total, info = library.search(q, source=source, iocs_only=iocs_only, page=page, language=lang)
+    rows, total, info = library.search(q, source=source, iocs_only=iocs_only, page=page, language=lang, partial=partial)
     labels = _source_labels()
     return render_template(
         "library.html", active_page="library", rows=rows, total=total, info=info, q=q, source=source,
         iocs_only=iocs_only, page=page, pages=(total + library.PAGE_SIZE - 1) // library.PAGE_SIZE,
-        lang=lang,
+        lang=lang, partial=partial,
         lang_names=LANG_NAMES,
         labels=labels,
     )
@@ -817,6 +972,7 @@ def cve_page(cve_id):
 def collectors_page():
     collector_store.ensure_state_rows(COLLECTORS)
     running_now = scheduler.current()
+    prog = scheduler.progress()
     rows = []
     for c in COLLECTORS.values():
         state = collector_store.get_state(c.name)
@@ -826,8 +982,9 @@ def collectors_page():
             "configured": c.is_configured(),
             "next_due": collector_store.next_due(c, state),
             "running": running_now == c.name,
+            "waiting": running_now != c.name and c.name in prog["jobs"],
+            "progress": prog["jobs"].get(c.name),
         })
-    busy = bool(running_now) or scheduler.has_pending()
     return render_template(
         "collectors.html",
         active_page="collectors",
@@ -841,7 +998,7 @@ def collectors_page():
         storage=collector_store.storage_stats(),
         retention_days=collector_store.get_retention_days(),
         scheduler_running=scheduler.is_running(),
-        busy=busy,
+        busy=prog["active"], prog=prog, offline=connectivity.is_offline(),
         notice=request.args.get("notice", ""),
     )
 
@@ -852,10 +1009,11 @@ def collectors_run():
     if name != "all" and name not in COLLECTORS:
         abort(400)
     for c in (COLLECTORS.values() if name == "all" else [COLLECTORS[name]]):
-        c.on_manual_run()
+        if name != "all" or collector_store.get_state(c.name).get("enabled", 1):   # "all" leaves paused jobs alone
+            c.on_manual_run()
     scheduler.trigger(None if name == "all" else name)
     label = "all collectors" if name == "all" else COLLECTORS[name].label
-    return redirect(url_for("collectors_page", notice=f"Queued: {label}. This page refreshes until it finishes."))
+    return redirect(url_for("collectors_page", notice=f"Queued: {label}. This page updates by itself until it finishes."))
 
 
 @app.route("/collectors/toggle", methods=["POST"])
@@ -865,6 +1023,7 @@ def collectors_toggle():
         abort(400)
     enable = request.form.get("enabled") == "1"
     collector_store.set_enabled(name, enable)
+    (scheduler.resume if enable else scheduler.pause)(name)
     return redirect(url_for("collectors_page", notice=f"{COLLECTORS[name].label} {'enabled' if enable else 'paused'}."))
 
 

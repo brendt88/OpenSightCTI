@@ -14,7 +14,7 @@ from .db import connect, get_intel_profile
 from .exploits import exploits_for, SOURCES as EXPLOIT_SOURCES
 from .vulns import refresh_kev_if_stale, _kev_lookup, get_epss
 
-CVE_ID_RE = re.compile(r"^\s*(CVE-\d{4}-\d{4,7})\s*$", re.I)
+CVE_ID_RE = re.compile(r"^\s*(CVE-[0-9]{4}-[0-9]{4,7})\s*$", re.I)
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 NVD_TTL_SECONDS = 7 * 86400
 NVD_RETRY_SECONDS = 3600

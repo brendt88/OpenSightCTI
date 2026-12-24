@@ -1,0 +1,18 @@
+{# The Export button and its dialog, one per results page. Set export_page (name of the page) and export_subject
+   (what it is about) first. Script: static/js/report.js, loaded by _layout.html when this button exists. #}
+<button type="button" class="btn-secondary btn-export" id="export-page" data-page="{{ export_page }}" data-subject="{{ export_subject or '' }}" title="Save this result as a PDF or a Markdown file">Export</button>
+<dialog class="app-dialog" id="export-dialog" aria-labelledby="export-heading">
+    <h2 id="export-heading">Export this result</h2>
+    <p>Links and addresses are written so they cannot be clicked. The file is made on this computer.</p>
+    {% if export_ctx is defined and export_ctx %}<label class="check-label"><input type="checkbox" id="export-playbook" checked> Include the response playbook</label>
+    {% else %}<input type="checkbox" id="export-playbook" hidden>{% endif %}
+    {% if export_page != 'CVE' %}<label class="check-label"><input type="checkbox" id="export-hide"> Leave out internal details</label>
+    <p class="dialog-hint">Hides {% if export_ctx is defined and export_ctx %}the affected host and user, your notes, {% endif %}internal addresses, email addresses and link parameters. Check the file before you share it.</p>{% endif %}
+    <div class="dialog-actions">
+        <button type="button" class="btn-primary" data-export-as="pdf" title="Opens your browser's print window. Choose Save as PDF">PDF</button>
+        <button type="button" class="btn-primary" data-export-as="md" title="A text file that opens in any editor, and looks formatted in GitHub, VS Code or Obsidian">Markdown</button>
+        <button type="button" class="btn-secondary" data-close>Cancel</button>
+    </div>
+    <p class="dialog-hint">For PDF, choose <strong>Save as PDF</strong> in the print window that opens.</p>
+    <p class="dialog-hint text-warn" id="export-status" role="status"></p>
+</dialog>

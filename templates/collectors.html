@@ -3,12 +3,13 @@
 {% block title %}Collection · OpenSightCTI{% endblock %}
 
 {% block head %}
-    {% if busy %}<meta name="auto-refresh" content="4">{% endif %}
+    {% if busy or 'updates by itself' in notice %}<meta name="live-update" content="4">{% endif %}
 {% endblock %}
 
 {% macro status_pill(row) -%}
     {%- set st = row.state.status -%}
     {%- if row.running -%}<span class="pill CACHED">RUNNING</span>
+    {%- elif row.waiting -%}<span class="pill UNKNOWN">WAITING</span>
     {%- elif not row.configured -%}<span class="pill UNKNOWN">NOT CONFIGURED</span>
     {%- elif not row.state.enabled -%}<span class="pill UNKNOWN">PAUSED</span>
     {%- elif st == 'ok' -%}<span class="pill CLEAN">OK</span>
@@ -20,37 +21,39 @@
 
 {% macro collector_table(rows) %}
     <div class="table-wrap">
-        <table>
+        <table class="collector-table">
             <thead>
                 <tr><th>Collector</th><th>Status</th><th>Last run</th><th>Next due</th><th>New items</th><th>Actions</th></tr>
             </thead>
             <tbody>
                 {% for r in rows %}
-                <tr>
+                <tr data-live="job-{{ r.c.name }}">
                     <td style="max-width: 360px;">
-                        <div><strong>{{ r.c.label }}</strong> <span class="text-muted sync-value-mono">{{ r.c.name }}</span></div>
-                        <div class="collector-desc">{{ r.c.description }}</div>
-                        {% if r.state.message %}
-                            <div class="collector-msg {% if r.state.status == 'error' %}text-danger{% endif %}">{{ r.state.message }}</div>
+                        <div><strong>{{ r.c.label }}</strong> <span class="text-muted">{{ r.c.name }}</span></div>
+                        <div class="collector-desc clip" title="{{ r.c.description }}">{{ r.c.description }}</div>
+                        {% if r.running and r.progress[1] > 1 %}
+                            <div class="collector-msg count">Checked {{ r.progress[0] }} of {{ r.progress[1] }}</div>
+                        {% elif r.state.message %}
+                            <div class="collector-msg clip {% if r.state.status == 'error' %}text-danger{% endif %}" title="{{ r.state.message }}">{{ r.state.message }}</div>
                         {% endif %}
                     </td>
                     <td>{{ status_pill(r) }}</td>
-                    <td class="sync-value-mono text-muted" title="{{ r.state.last_finished | utc }}">{{ r.state.last_finished | ago }}</td>
-                    <td class="sync-value-mono text-muted">
-                        {% if not r.state.enabled %}paused{% elif r.next_due %}{{ r.next_due | ago }}{% else %}now{% endif %}
+                    <td class="text-muted" title="{{ r.state.last_finished | utc }}">{{ r.state.last_finished | ago }}</td>
+                    <td class="text-muted">
+                        {% if not r.state.enabled %}paused{% elif r.next_due and not (r.next_due | ago).endswith('ago') %}{{ r.next_due | ago }}{% else %}due now{% endif %}
                         <div class="collector-desc">every {{ (r.c.interval_seconds / 3600) | round(1) | replace('.0', '') }} h</div>
                     </td>
-                    <td class="sync-value-mono">{{ r.state.items_last_run or 0 }} <span class="text-muted">/ {{ r.state.items_total or 0 }} total</span></td>
+                    <td>{{ r.state.items_last_run or 0 }} <span class="text-muted">/ {{ r.state.items_total or 0 }} total</span></td>
                     <td>
                         <div class="row-actions">
-                            <form method="POST" action="/collectors/run">
+                            <form method="POST" action="/collectors/run" data-quiet>
                                 <input type="hidden" name="name" value="{{ r.c.name }}">
-                                <button type="submit" class="btn-secondary" {% if r.c.network %}data-needs="internet"{% endif %} {% if r.running or not r.configured %}disabled{% endif %}>Run now</button>
+                                <button type="submit" class="btn-secondary btn-go" {% if r.c.network %}data-needs="internet"{% endif %} {% if r.running or r.waiting or not r.configured %}disabled{% endif %}>Run now</button>
                             </form>
-                            <form method="POST" action="/collectors/toggle">
+                            <form method="POST" action="/collectors/toggle" data-quiet>
                                 <input type="hidden" name="name" value="{{ r.c.name }}">
                                 <input type="hidden" name="enabled" value="{{ '0' if r.state.enabled else '1' }}">
-                                <button type="submit" class="btn-secondary">{{ 'Pause' if r.state.enabled else 'Resume' }}</button>
+                                <button type="submit" class="btn-secondary{{ '' if r.state.enabled else ' btn-go btn-resume' }}">{{ 'Pause' if r.state.enabled else 'Resume' }}</button>
                             </form>
                         </div>
                     </td>
@@ -62,36 +65,27 @@
 {% endmacro %}
 
 {% block content %}
-    {% if notice %}
-        <div class="notice-banner" role="status">{{ notice }}</div>
-    {% endif %}
+    <div id="live-notice" role="status">{% if notice %}<div class="notice-banner">{{ notice }}</div>{% endif %}</div>
 
-    <main class="workbench-card" style="margin-top: 0;">
-        <div class="workbench-header">
-            <div>
-                <div class="ioc-eyebrow">Background collection</div>
-                <div class="ioc-title" style="font-family: var(--font-sans);">Collectors &amp; Storage</div>
-                <div class="collector-desc" style="max-width: 640px;">
-                    Collectors catch up automatically a few seconds after the app starts, then run on their interval while it stays open.
-                    They run one at a time and resume from saved checkpoints, so time the PC is off is caught up on the next start.
-                </div>
+    <main class="workbench-card" data-section-nav="after-header">
+        <div class="workbench-header" data-live="summary">
+            <div class="run-state">
+                {% set now = (content_rows + feed_rows + exploit_rows + system_rows) | selectattr('running') | map(attribute='c.label') | first %}
+                <div class="run-state-title {{ 'on' if scheduler_running }}">{% if now %}Collecting now: {{ now }}{% elif busy %}Starting…{% elif prog.held and offline %}Waiting until you are back online{% elif scheduler_running %}Automatic collection is on{% else %}Automatic collection is off{% endif %}</div>
+                <div class="collector-desc count">{% if busy and prog.total %}{{ prog.done }} of {{ prog.total }} sources and lists checked, {{ prog.total - prog.done }} left.{% elif prog.held and offline %}{{ prog.held }} source{{ '' if prog.held == 1 else 's' }} and lists left. They continue by themselves.{% elif scheduler_running %}Each job below runs on its own schedule while the app is open.{% else %}It starts when you open the app with python app.py, or press Collect all now.{% endif %}</div>
             </div>
             <div class="header-actions">
-                <span class="pill {{ 'LIVE' if scheduler_running else 'UNKNOWN' }}"
-                      title="{{ 'Background scheduler is running' if scheduler_running else 'Scheduler starts when the app is launched with python app.py, or when you press Collect all now' }}">
-                    SCHEDULER {{ 'ON' if scheduler_running else 'OFF' }}
-                </span>
-                <form method="POST" action="/collectors/run">
+                <form method="POST" action="/collectors/run" data-quiet>
                     <input type="hidden" name="name" value="all">
-                    <button type="submit" class="btn-primary" data-needs="internet" style="height: 34px;" {% if busy %}disabled{% endif %}>
-                        {{ 'Collecting…' if busy else 'Collect all now' }}
+                    <button type="submit" class="btn-primary" data-needs="internet" {% if busy %}disabled{% endif %}>
+                        {% if busy %}Collecting…{% if prog.total %} <span class="count">({{ prog.done }}/{{ prog.total }})</span>{% endif %}{% else %}Collect all now{% endif %}
                     </button>
                 </form>
             </div>
         </div>
 
         <section class="card-section" aria-label="Add something new" id="add-new">
-            <h2 class="section-heading">Add something new to collect</h2>
+            <h2 class="section-heading" data-nav="Add something new">Add something new to collect</h2>
             <div class="add-grid">
                 {% for key, title, text in [
                     ('rss', 'A blog or news site', 'Paste its web address. New articles are collected as they are published.'),
@@ -101,19 +95,27 @@
                     <a class="add-card" href="/sources?guide={{ key }}"><strong>{{ title }}</strong><span>{{ text }}</span><span class="add-go">Show me how →</span></a>
                 {% endfor %}
             </div>
-            <p class="query-hint" style="margin: 12px 0 0;">Blocklists, exploit data and system jobs below are built in. You can pause them or run them now; adding another one needs a small code change.</p>
             <details class="status-help">
                 <summary>What do the statuses mean?</summary>
-                <dl>
-                    <div><dt><span class="pill CLEAN">OK</span></dt><dd>The last run worked.</dd></div>
-                    <div><dt><span class="pill CACHED">RUNNING</span></dt><dd>Collecting right now.</dd></div>
-                    <div><dt><span class="pill SUSPICIOUS">INTERRUPTED</span></dt><dd>The app was closed or went offline part-way. It carries on by itself when it can.</dd></div>
-                    <div><dt><span class="pill SUSPICIOUS">SKIPPED</span></dt><dd>It did not run this time. The reason is under the name.</dd></div>
-                    <div><dt><span class="pill UNKNOWN">NEVER RUN</span></dt><dd>It has not had its first run yet.</dd></div>
-                    <div><dt><span class="pill MALICIOUS">ERROR</span></dt><dd>The last run failed. The reason is under the name, and it tries again by itself.</dd></div>
-                    <div><dt><span class="pill UNKNOWN">PAUSED</span></dt><dd>You switched it off. Press Resume to start it again.</dd></div>
-                    <div><dt><span class="pill UNKNOWN">NOT CONFIGURED</span></dt><dd>It needs a free key in the .env file.</dd></div>
-                </dl>
+                <div class="table-wrap">
+                    <table class="status-table">
+                        <thead><tr><th>Status</th><th>What it means</th><th>What to do</th></tr></thead>
+                        <tbody>
+                            {% for tone, name, meaning, todo in [
+                                ('CLEAN', 'OK', 'The last run worked.', 'Nothing.'),
+                                ('CACHED', 'RUNNING', 'It is collecting right now.', 'Nothing. The row updates when it is done.'),
+                                ('UNKNOWN', 'WAITING', 'It is in the queue. Jobs run one at a time.', 'Nothing, or press Pause to skip it.'),
+                                ('SUSPICIOUS', 'INTERRUPTED', 'The app was closed or went offline part-way.', 'Nothing. It carries on by itself when it can.'),
+                                ('SUSPICIOUS', 'SKIPPED', 'It did not run this time.', 'Read the reason under its name.'),
+                                ('MALICIOUS', 'ERROR', 'The last run failed.', 'Read the reason under its name. It tries again by itself.'),
+                                ('UNKNOWN', 'NEVER RUN', 'It has not had its first run yet.', 'Wait, or press Run now.'),
+                                ('UNKNOWN', 'PAUSED', 'You switched it off.', 'Press Resume to start it again.'),
+                                ('UNKNOWN', 'NOT CONFIGURED', 'It needs a free key.', 'Add the key to the .env file and restart the app.')] %}
+                                <tr><td><span class="pill {{ tone }}">{{ name }}</span></td><td>{{ meaning }}</td><td>{{ todo }}</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
             </details>
         </section>
 
@@ -133,20 +135,16 @@
 
         <section class="card-section" aria-label="Blocklist feeds">
             <h2 class="section-heading">Blocklist feeds</h2>
-            <p class="collector-desc" style="margin: -4px 0 10px;">
-                Downloaded in bulk and stored locally, so every lookup, pasted report and collected post is checked against them
-                instantly with no API calls.
-                Loaded now: {% for r in feed_rows %}{{ r.c.label }} <span class="sync-value-mono">{{ "{:,}".format(feed_counts.get(r.c.name, 0)) }}</span>{{ " · " if not loop.last }}{% endfor %}
+            <p class="collector-desc" data-live="entries" style="margin: -4px 0 10px;">
+                Entries saved on this computer: {% for r in feed_rows %}{{ r.c.label }} <span>{{ "{:,}".format(feed_counts.get(r.c.name, 0)) }}</span>{{ " · " if not loop.last }}{% endfor %}
             </p>
             {{ collector_table(feed_rows) }}
         </section>
 
         <section class="card-section" aria-label="Exploit intelligence">
             <h2 class="section-heading">Exploit intelligence</h2>
-            <p class="collector-desc" style="margin: -4px 0 10px;">
-                Public-exploit datasets, downloaded daily, so every CVE in a lookup shows whether a working exploit exists
-                (<a class="related-link" href="/cve/CVE-2024-3400">example</a>).
-                CVEs covered: {% for r in exploit_rows %}{{ r.c.label }} <span class="sync-value-mono">{{ "{:,}".format(exploit_counts.get(r.c.name.replace('exploits_', ''), 0)) }}</span>{{ " · " if not loop.last }}{% endfor %}
+            <p class="collector-desc" data-live="exploits" style="margin: -4px 0 10px;">
+                CVEs with a public exploit: {% for r in exploit_rows %}{{ r.c.label }} <span>{{ "{:,}".format(exploit_counts.get(r.c.name.replace('exploits_', ''), 0)) }}</span>{{ " · " if not loop.last }}{% endfor %}
             </p>
             {{ collector_table(exploit_rows) }}
         </section>
@@ -157,22 +155,22 @@
         </section>
 
         <div class="split-workspace">
-            <section class="pane-left" aria-label="Storage">
+            <section class="pane-left" aria-label="Storage" data-fold>
                 <h2 class="section-heading">Storage</h2>
-                <div class="risk-panel">
+                <div class="risk-panel" data-live="storage-size">
                     <div class="risk-head">
-                        <div class="risk-score CLEAN" style="font-size: 1.5rem;">{{ storage.total_bytes | filesize }}</div>
+                        <div class="risk-score" style="font-size: 1.5rem;">{{ storage.total_bytes | filesize }}</div>
                         <div class="collector-desc" style="margin: 0;">
                             Database on disk{% if storage.files | length > 1 %} (incl. write-ahead log){% endif %}.
                             {% if storage.oldest_document %}<br>Oldest collected document: {{ storage.oldest_document | ago }}.{% endif %}
                         </div>
                     </div>
                 </div>
-                <div class="correlation-list">
+                <div class="correlation-list" data-live="storage">
                     {% for t in storage.tables %}
                         <div class="sync-row">
                             <span class="sync-label">{{ t.label }}</span>
-                            <span class="sync-value-mono">
+                            <span>
                                 {{ "{:,}".format(t.rows) }} rows{% if t.approx_bytes %} <span class="text-muted">· ~{{ t.approx_bytes | filesize }} text</span>{% endif %}
                             </span>
                         </div>
@@ -191,25 +189,25 @@
                 </div>
             </section>
 
-            <section class="pane-right" aria-label="Recent runs">
+            <section class="pane-right" aria-label="Recent runs" data-fold>
                 <h2 class="section-heading">Recent runs</h2>
                 {% if runs %}
-                    <div class="table-wrap">
+                    <div class="table-wrap" data-live="runs">
                         <table>
                             <thead><tr><th>When</th><th>Collector</th><th>Result</th><th>Items</th><th>Details</th></tr></thead>
                             <tbody>
                                 {% for run in runs %}
                                 <tr>
-                                    <td class="sync-value-mono text-muted" style="white-space: nowrap;" title="{{ run.started | utc }}">{{ run.started | ago }}</td>
-                                    <td class="sync-value-mono">{{ run.name }}</td>
+                                    <td class="text-muted" style="white-space: nowrap;" title="{{ run.started | utc }}">{{ run.started | ago }}</td>
+                                    <td>{{ run.name }}</td>
                                     <td>
                                         {% if run.status == 'ok' %}<span class="text-ok">ok</span>
                                         {% elif run.status == 'error' %}<span class="text-danger">error</span>
                                         {% else %}<span class="text-warn">{{ run.status }}</span>{% endif %}
-                                        {% if run.finished %}<span class="text-muted"> · {{ '%.1f' | format(run.finished - run.started) }}s</span>{% endif %}
+                                        {% if run.finished %}<div class="text-muted">{{ '%.1f' | format(run.finished - run.started) }}s</div>{% endif %}
                                     </td>
-                                    <td class="sync-value-mono">{{ run.items }}</td>
-                                    <td class="collector-desc" style="margin: 0;">{{ run.message or '' }}</td>
+                                    <td>{{ run['items'] }}</td>
+                                    <td class="collector-desc" title="{{ run.message or '' }}"><span class="clip">{{ run.message or '' }}</span></td>
                                 </tr>
                                 {% endfor %}
                             </tbody>
@@ -221,4 +219,8 @@
             </section>
         </div>
     </main>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/sections.js') }}"></script>
 {% endblock %}

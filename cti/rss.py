@@ -21,7 +21,7 @@ from urllib.parse import urljoin, urlparse
 from lxml import etree, html as lxml_html
 
 from . import net
-from .db import connect, record_sightings
+from .db import connect, record_sightings, unescape_entities
 from .extract import extract_iocs, registrable_domain
 from .feeds import match_many
 from .models import Sighting, REPORT, MENTION
@@ -332,12 +332,13 @@ def parse_feed(data: bytes) -> Optional[ParsedFeed]:
     entries = _children(channel, "item", "entry") or _children(root, "item", "entry")
     for e in entries:
         link = _atom_link(e)
-        title = re.sub(r"\s+", " ", _strip_tags(_first_text(e, "title")))[:300]
+        raw_title = re.sub(r"\s+", " ", _strip_tags(_first_text(e, "title")))[:300]
+        title = unescape_entities(raw_title)   # some feeds escape twice: "Devices&#x3f;"
         content = _first_text(e, "encoded", "content")   # content:encoded (RSS) / content (Atom)
         summary = _first_text(e, "description", "summary")
         if len(summary) > len(content):
             content = summary
-        guid = _first_text(e, "guid", "id") or link or hashlib.sha1((title + content[:200]).encode()).hexdigest()
+        guid = _first_text(e, "guid", "id") or link or hashlib.sha1((raw_title + content[:200]).encode()).hexdigest()
         author = _first_text(e, "creator", "author")
         author_el = next(iter(_children(e, "author")), None)
         if author_el is not None and len(author_el):
@@ -362,7 +363,7 @@ def discover_feed_url(page: bytes, base_url: str) -> Optional[str]:
 
 # ======================= HTML -> TEXT =======================
 def _strip_tags(s: str) -> str:
-    return re.sub(r"<[^>]+>", "", s or "")
+    return re.sub(r"<[^<>]+>", "", s or "")
 
 
 def _element_text(root) -> str:

@@ -5,13 +5,11 @@
     <!-- AI REPORT FORM (Quick Lookup uses the search bar at the top) -->
     {% if active_page == 'report' %}
     <section class="query-panel" aria-label="Report generation">
-        <div class="panel-title">Draft a CTI report</div>
         <form method="POST" action="/report" id="report-form" data-loading-text="Enriching telemetry and generating the CTI report with Gemini…">
             <div class="form-row">
                 <div class="input-wrapper">
                     <input type="text" id="ioc-input" name="ioc_input" value="{{ submitted_value }}"
-                           placeholder="Indicator to report on (reuse one from Quick Lookup)" aria-label="Indicator of Compromise" required>
-                    <span class="kbd-hint" aria-hidden="true">/</span>
+                           placeholder="IP, domain, URL or hash to report on" aria-label="Indicator of Compromise" required>
                 </div>
                 <select name="report_mode" aria-label="Report Template">
                     {% for key, cfg in report_templates.items() %}
@@ -21,7 +19,6 @@
                 <button type="submit" id="generate-btn" data-needs="internet gemini" class="btn-primary submit-btn" data-busy-label="Drafting Report…">Generate Draft</button>
             </div>
         </form>
-        <div class="query-hint">Reuses cached VT/OTX/Shodan telemetry (0 VT quota if cached) to fill the selected template. Gemini is only called when you click Generate.</div>
         <div id="loading-banner" class="loading-banner" role="status" aria-live="polite">
             <span class="spinner" aria-hidden="true"></span>
             <span id="loading-text">Working…</span>
@@ -32,45 +29,46 @@
 
     {% if error %}
         <div class="alert-error" role="alert">
-            <strong>Lookup Notice:</strong> {{ error }}
+            {{ error }}
         </div>
     {% endif %}
 
     {% if not report and not error %}
         {% if active_page == 'lookup' %}
-        <section class="welcome" aria-label="Getting started">
-            <div class="welcome-hero">
-                <h1 class="welcome-title">What do you want to investigate?</h1>
-                <p class="welcome-desc">
-                    Type an <strong>IP, domain, URL, file hash or CVE ID</strong> in the search bar above and press <kbd>Enter</kbd>.
-                    Defanged values like <code>198.51.100[.]14</code> or <code>hxxps://example[.]org</code> are fine.
-                    Press <kbd>/</kbd> anywhere to jump to the search bar.
-                </p>
-                <div class="sample-chips" aria-label="Examples">
-                    <span class="sample-chips-label">Try:</span>
-                    <button type="button" class="sample-chip" onclick="fillExample('8.8.8.8')">8.8.8.8</button>
-                    <button type="button" class="sample-chip" onclick="fillExample('example[.]com')">example[.]com</button>
-                    <button type="button" class="sample-chip" onclick="fillExample('CVE-2024-3400')">CVE-2024-3400</button>
-                </div>
-            </div>
-            <div class="welcome-grid">
-                <a class="welcome-card" href="/library">
-                    <span class="welcome-icon wi-blue" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg></span>
-                    <span class="welcome-card-title">Read the Library</span>
-                    <span class="welcome-card-desc">Every blog post, Telegram and Bluesky post and GitHub IOC file collected, searchable by word or indicator.</span>
-                </a>
-                <a class="welcome-card" href="/extract">
-                    <span class="welcome-icon wi-amber" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><line x1="7" y1="12" x2="17" y2="12"/></svg></span>
-                    <span class="welcome-card-title">Triage a report</span>
-                    <span class="welcome-card-desc">Paste a vendor report or alert: every indicator is extracted and checked against local blocklists, free.</span>
-                </a>
-                <a class="welcome-card" href="/sources">
-                    <span class="welcome-icon wi-green" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/></svg></span>
-                    <span class="welcome-card-title">Manage sources</span>
-                    <span class="welcome-card-desc">Add the blogs, GitHub repos, Telegram channels and Bluesky accounts the platform reads.</span>
-                </a>
-            </div>
-        </section>
+        <div class="lookup-start">
+            <p class="start-hint">
+                {% if submitted_value %}<span>No saved lookup for <code>{{ submitted_value }}</code>. Press <strong>Look up</strong> to check it.</span>{% endif %}
+                <span class="sample-chips"><span>Examples</span>
+                    {% for kind, value in [('IP address', '8.8.8.8'), ('Domain', 'example.com'), ('Vulnerability', 'CVE-2024-3400')] %}
+                        <button type="button" class="sample-chip" onclick="fillExample('{{ value }}')" title="Put this in the search box"><span>{{ kind }}</span> {{ value }}</button>
+                    {% endfor %}</span>
+            </p>
+            <h2 class="section-heading">{{ 'Saved lookups' if offline else 'Lookups in the last 24 hours' }}</h2>
+            {% if recent %}
+                <table class="recent-table">
+                    <thead><tr><th>Risk</th><th>Indicator</th><th>Type</th><th>Looked up</th></tr></thead>
+                    <tbody>
+                        {% for x in recent %}
+                            <tr>
+                                <td class="{{ {'MALICIOUS': 'text-danger', 'SUSPICIOUS': 'text-warn', 'CLEAN': 'text-ok'}.get(x.risk.level, 'text-muted') }}"><b>{{ '—' if x.risk.level == 'UNKNOWN' and x.type != 'cve' else x.risk.score }}</b><span>{% if x.type != 'cve' %}{{ x.risk.label | replace(' RISK', '') | capitalize }}{% elif x.risk.score == '—' %}No score{% else %}<span class="wide-only">CVSS </span>{{ x.risk.label }}{% endif %}</span></td>
+                                <td><a class="recent-value" href="{{ '/cve/' if x.type == 'cve' else '/?ioc=' }}{{ x.value | urlencode }}">{{ x.value }}</a></td>
+                                <td class="text-muted">{{ {'ip': 'IP address', 'hash': 'File hash', 'url': 'Link', 'domain': 'Domain', 'cve': 'Vulnerability'}.get(x.type, x.type) }}</td>
+                                <td class="text-muted">{{ x.at | ago }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            {% else %}
+                <p class="query-hint">Nothing yet. Reopening a lookup within 24 hours uses no VirusTotal quota.</p>
+            {% endif %}
+        </div>
+        {% else %}
+        <h2 class="section-heading">How it works</h2>
+        <dl class="start-list">
+            <div><dt>Choose</dt><dd>Enter an indicator and pick who the report is for. One you have already looked up is quickest.</dd></div>
+            <div><dt>Draft</dt><dd>Google Gemini writes a first draft from the findings. It needs the internet and a free key, and is only called when you press Generate Draft.</dd></div>
+            <div><dt>Check</dt><dd>Read it before you share it. The evidence is listed under the draft.</dd></div>
+        </dl>
         {% endif %}
     {% endif %}
 
@@ -78,74 +76,41 @@
         <main class="workbench-card">
             <!-- AT-A-GLANCE VERDICT HEADER -->
             {% set level = risk.level if risk else report.vt.verdict %}
-            <div class="verdict-header verdict-{{ level }}">
-                {% if risk %}
-                    <div class="verdict-score {{ risk.level }}" title="Explainable risk score: see the breakdown below">
-                        <span class="verdict-num">{{ risk.score }}</span>
-                        <span class="verdict-label">{{ risk.label }}</span>
-                    </div>
-                {% endif %}
-                <div class="verdict-main">
-                    <div class="ioc-eyebrow">{{ report.ioc_type }} indicator{% if risk %} · {{ risk.confidence }} confidence{% endif %}</div>
-                    <div class="ioc-title" id="active-ioc-value">{{ report.ioc_value }}</div>
-                    <div class="verdict-pills">
-                        <span class="pill {{ report.correlation.badge_class }}" title="VirusTotal x OTX agreement">{{ report.correlation.status }}</span>
-                        {% if report.offline %}
-                            <span class="pill UNKNOWN" title="Only the blocklists saved on this computer were checked">OFFLINE CHECK</span>
-                        {% elif report.stale %}
-                            <span class="pill SUSPICIOUS" title="Over 24 h old. Shown because offline mode cannot fetch a newer one">OLD LOOKUP · {{ report.cached_time }}</span>
-                        {% elif report.from_cache %}
-                            <span class="pill CACHED" title="Served from the 24 h cache: no API quota used">CACHED · {{ report.cached_time }}</span>
-                        {% else %}
-                            <span class="pill LIVE">LIVE</span>
-                        {% endif %}
-                        {% if intel %}
-                            <span class="meta-chip" title="Sources that have reported this indicator">{{ intel.sources | length }} source{{ '' if intel.sources | length == 1 else 's' }}</span>
-                            {% if intel.report_count %}<span class="meta-chip" title="Articles and posts that mention it">{{ intel.report_count }} report{{ '' if intel.report_count == 1 else 's' }}</span>{% endif %}
-                            {% if intel.first_seen %}<span class="meta-chip" title="First time this platform saw it">first seen {{ intel.first_seen[:10] }}</span>{% endif %}
-                        {% endif %}
-                    </div>
-                </div>
-                <div class="header-actions">
-                    <button type="button" id="copy-ioc-btn" class="btn-secondary" onclick="copyIocValue()">Copy</button>
-                    <a href="/library?q={{ report.ioc_value | urlencode }}" class="btn-secondary" title="Articles and posts that mention it">Library</a>
-                    {% if active_page == 'lookup' %}
-                        <a href="/report?ioc={{ report.ioc_value | urlencode }}" class="btn-secondary">Draft report →</a>
-                    {% else %}
-                        <a href="/?ioc={{ report.ioc_value | urlencode }}" class="btn-secondary">← Quick Lookup</a>
-                    {% endif %}
-                </div>
-            </div>
+            {% include "_lookup_head.html" %}
 
-            <!-- KEY TELEMETRY STRIP -->
+            <!-- KEY FIGURES: which ones make sense depends on the kind of indicator -->
+            {% set kind = report.ioc_type.split(' ')[0] | lower %}
+            {% macro known(v) %}{% if v and v != 'N/A' %}{{ v }}{% else %}<span class="text-muted">Unknown</span>{% endif %}{% endmacro %}
             <div class="metrics-strip">
                 <div class="metric-cell">
-                    <div class="metric-label">VirusTotal Detections</div>
-                    <div class="metric-val mono">{% if report.vt.available == false %}N/A{% else %}{{ report.vt.malicious }} / {{ report.vt.total_engines }}{% endif %}</div>
+                    <div class="metric-label">VirusTotal detections</div>
+                    {% if report.vt.available == false or not report.vt.total_engines %}
+                        <div class="metric-val text-muted">No answer</div>
+                    {% else %}
+                        <div class="metric-val mono">{{ report.vt.malicious }} / {{ report.vt.total_engines }}</div>
+                        <div class="ratio-bar" role="img" aria-label="{{ report.vt.malicious }} of {{ report.vt.total_engines }} engines say malicious{% if report.vt.suspicious %}, {{ report.vt.suspicious }} say suspicious{% endif %}">
+                            {% if report.vt.malicious %}<span class="bad" style="width: {{ (100 * report.vt.malicious / report.vt.total_engines) | round(1) }}%;"></span>{% endif %}
+                            {% if report.vt.suspicious %}<span class="sus" style="width: {{ (100 * report.vt.suspicious / report.vt.total_engines) | round(1) }}%;"></span>{% endif %}
+                        </div>
+                    {% endif %}
                 </div>
                 <div class="metric-cell">
-                    <div class="metric-label">AlienVault OTX Pulses</div>
-                    <div class="metric-val mono">
-                        {% if report.otx.available %}{{ report.otx.pulse_count }}{% else %}N/A{% endif %}
-                    </div>
+                    <div class="metric-label">OTX pulses</div>
+                    <div class="metric-val mono">{% if report.otx.available %}{{ report.otx.pulse_count }}{% else %}<span class="text-muted">No answer</span>{% endif %}</div>
+                </div>
+                {% if kind != 'hash' %}
+                <div class="metric-cell">
+                    <div class="metric-label">Open ports</div>
+                    <div class="metric-val mono">{% if report.shodan and report.shodan.available %}{{ report.shodan.ports | length }}{% else %}<span class="text-muted">No data</span>{% endif %}</div>
+                </div>
+                {% endif %}
+                <div class="metric-cell">
+                    <div class="metric-label">{{ {'ip': 'Network', 'domain': 'Registrar', 'url': 'Hosting', 'hash': 'File'}.get(kind, 'Owner') }}</div>
+                    <div class="metric-val">{{ known(report.vt.registrar if kind == 'domain' and report.vt.registrar not in (none, 'N/A') else report.vt.as_owner) }}</div>
                 </div>
                 <div class="metric-cell">
-                    <div class="metric-label">Shodan Open Ports</div>
-                    <div class="metric-val mono">
-                        {% if report.shodan and report.shodan.available %}
-                            {{ report.shodan.ports | length }}
-                        {% else %}
-                            N/A
-                        {% endif %}
-                    </div>
-                </div>
-                <div class="metric-cell">
-                    <div class="metric-label">ASN / Registrar / File</div>
-                    <div class="metric-val">{{ report.vt.as_owner }}</div>
-                </div>
-                <div class="metric-cell">
-                    <div class="metric-label">Country / File Magic</div>
-                    <div class="metric-val">{{ report.vt.country }}</div>
+                    <div class="metric-label">{{ {'domain': 'Registered', 'hash': 'File format'}.get(kind, 'Country') }}</div>
+                    <div class="metric-val">{{ known(report.vt.creation_date if kind == 'domain' else report.vt.country) }}</div>
                 </div>
             </div>
 
@@ -169,16 +134,8 @@
                     <span class="metric-label">{{ 'Live lookups not asked (offline)' if asked | selectattr('state', 'equalto', 'offline') | list else 'Live lookups: no answer' }}</span>
                     <span class="cov-list">{{ asked | map(attribute='label') | join(', ') }}. Go online and look it up again for their verdicts.</span>
                 </div>
-            {% elif report.source_status is defined and report.source_status %}
-                <div class="coverage-bar" aria-label="Source coverage">
-                    <span class="metric-label">{% if report.stale %}Live lookups on {{ report.cached_time[:10] }}{% else %}Sources{% endif %}</span>
-                    {% for s in report.source_status if not (report.stale and s.name == 'blocklists') %}
-                        <span class="cov-chip cov-{{ s.state }} {% if s.verdict %}cov-{{ s.verdict }}{% endif %}"
-                              title="{{ s.label }}: {{ s.detail }}">
-                            {{ s.label }}{% if s.state == 'ok' and s.verdict %} &middot; {{ s.verdict | lower }}{% elif s.state == 'no_data' %} &middot; no hits{% elif s.state == 'skipped' %} &middot; no key{% elif s.state == 'limited' %} &middot; rate limited{% elif s.state == 'error' %} &middot; error{% elif s.state == 'offline' %} &middot; offline{% elif s.state == 'na' %} &middot; n/a{% endif %}
-                        </span>
-                    {% endfor %}
-                </div>
+            {% elif report.source_status %}
+                {% include "_lookup_sources.html" %}
             {% endif %}
 
             {% set claims = (intel.sightings | selectattr('kind', 'equalto', 'claimed_target') | list) if intel else [] %}
@@ -193,38 +150,49 @@
 
             <!-- GEMINI AI REPORT PANEL (/report ONLY) -->
             {% if active_page == 'report' %}
-                <section class="ai-section" aria-label="AI Intelligence Dissemination Draft">
-                    <div class="ai-header">
-                        <div>
-                            <div class="ai-title">AI Intelligence Dissemination Draft</div>
-                            <div class="ai-meta">
-                                {% if ai_result and ai_result.ok %}
-                                    {{ ai_result.mode_label }} • Model: <code>{{ ai_result.model }}</code> •
-                                    {% if ai_result.from_ai_cache %}Served from SQLite cache (0 tokens){% else %}Generated live ({{ ai_result.generated_at }}){% endif %}
-                                {% else %}
-                                    Telemetry loaded from cache — select a template and click <strong>Generate Draft</strong> above.
-                                {% endif %}
-                            </div>
-                        </div>
-
+                <section class="report-doc" aria-label="AI report">
+                    <div class="report-bar">
                         {% if ai_result and ai_result.ok %}
-                            <div class="ai-actions">
-                                <button type="button" id="copy-ai-btn" class="btn-secondary" onclick="copyAiReport()">
-                                    Copy Report
-                                </button>
-                                <button type="button" class="btn-secondary" onclick="downloadAiReport()">
-                                    Download .txt
-                                </button>
+                            <h2 class="report-name">{{ ai_result.mode_label }}</h2>
+                            <span class="meta-chip" title="Gemini model">{{ ai_result.model }}{% if ai_result.skipped %} (backup){% endif %}</span>
+                            <span>{% if ai_result.from_ai_cache %}Saved draft, no tokens used{% else %}Drafted {{ ai_result.generated_at }}{% endif %}</span>
+                            <div class="report-actions">
+                                <button type="submit" form="report-form" name="redraft" value="1" class="btn-secondary" data-needs="internet gemini" title="Ask Gemini for a new draft. It replaces this one">Draft again</button>
+                                <button type="button" id="copy-ai-btn" class="btn-secondary" onclick="copyAiReport()">Copy</button>
+                                <button type="button" class="btn-secondary" onclick="downloadAiReport()">Download .txt</button>
                             </div>
+                        {% else %}
+                            <h2 class="report-name">{{ report_templates[selected_mode].label }}</h2>
+                            <span>Not drafted</span>
                         {% endif %}
                     </div>
 
+                    {% if not ai_result %}
+                        <p class="report-empty">Pick a template above and press Generate Draft. Gemini is only called then.</p>
+                    {% endif %}
                     {% if ai_result %}
                         {% if ai_result.ok %}
+                            {% if ai_result.again_error %}<div class="ai-error-msg" role="alert">The new draft failed, so this is the one you had. {{ ai_result.again_error }}</div>{% endif %}
+                            {% if ai_result.warnings %}
+                                <div class="ai-check">
+                                    <strong>Check before you share it</strong>
+                                    <ul>{% for w in ai_result.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+                                </div>
+                            {% elif ai_result.warnings is defined %}
+                                <p class="ai-check">Every indicator, CVE and ATT&amp;CK ID in the draft is in the evidence below. Still read it before you share it.</p>
+                            {% endif %}
                             <pre id="ai-report-text" class="ai-report-pre">{{ ai_result.content }}</pre>
+                            {% if ai_result.skipped %}<p class="query-hint">A backup model wrote this. Tried first: {{ ai_result.skipped | join('; ') }}.</p>{% endif %}
+                            {% if ai_result.sent %}
+                                <details class="ai-sent">
+                                    <summary>What was sent to Gemini</summary>
+                                    <p>{% if ai_result.removed %}Hidden first: {{ ai_result.removed | join(', ') }}.{% else %}Nothing needed hiding.{% endif %}</p>
+                                    <pre class="ai-report-pre">{{ ai_result.sent | tojson(indent=2) }}</pre>
+                                </details>
+                            {% endif %}
                         {% else %}
                             <div class="ai-error-msg" role="alert">
-                                <strong>AI Report Notice:</strong> {{ ai_result.error }}
+                                {{ ai_result.error }}
                             </div>
                         {% endif %}
                     {% endif %}
@@ -236,22 +204,10 @@
                 <!-- LEFT PANE -->
                 <section class="pane-left" aria-label="Source Agreement and Correlation">
                     {% if risk %}
-                        <h2 class="section-heading">Risk Score Breakdown</h2>
+                        <h2 class="section-heading" id="why">Why this score</h2>
                         <div class="risk-panel">
-                            <div class="risk-head">
-                                <div class="risk-score {{ risk.level }}">{{ risk.score }}<span>/100</span></div>
-                                <div>
-                                    <div class="risk-label">{{ risk.label }} &middot; {{ risk.confidence }} confidence</div>
-                                    <div class="query-hint" style="margin: 2px 0 0;">
-                                        {{ risk.sources_considered | length }} source(s) considered{% if risk.confidence_note %} &middot; {{ risk.confidence_note }}{% endif %}
-                                    </div>
-                                </div>
-                            </div>
-                            <div class="risk-meter" role="img" aria-label="Risk score {{ risk.score }} out of 100">
-                                <span class="{{ risk.level }}" style="width: {{ risk.score }}%;"></span>
-                            </div>
-                            <div class="risk-scale">
-                                <span>0 low</span><span>{{ risk.thresholds.medium }} medium</span><span>{{ risk.thresholds.high }} high</span><span>100</span>
+                            <div class="query-hint">
+                                Based on {{ risk.sources_considered | length }} source{{ '' if risk.sources_considered | length == 1 else 's' }}{% if risk.confidence_note %}. {{ risk.confidence_note[0] | upper }}{{ risk.confidence_note[1:] }}{% endif %}{% if risk.raw > 100 %}. The points add up to {{ risk.raw }}, but the score stops at 100{% endif %}
                             </div>
                             {% if risk.factors %}
                                 <ul class="factor-list">
@@ -271,18 +227,18 @@
                         </div>
                     {% endif %}
 
-                    <h2 class="section-heading">Source Agreement &amp; Correlation</h2>
-                    <p class="correlation-summary">{{ report.correlation.summary }}</p>
+                    <h2 class="section-heading">Do the sources agree?</h2>
+                    <p class="correlation-summary"><strong class="{{ {'MALICIOUS': 'text-danger', 'SUSPICIOUS': 'text-warn', 'CLEAN': 'text-ok'}.get(report.correlation.badge_class, '') }}">{{ report.correlation.status }}.</strong> {{ report.correlation.summary }}</p>
 
                     {% if report.otx.available and report.otx.whitelisted %}
                         <div class="whitelist-notice">
-                            <strong>False-Positive Guard:</strong> AlienVault OTX flags this indicator as known benign infrastructure. Pulse counts are suppressed to prevent false positives.
+                            OTX lists this as known benign infrastructure, so its pulses are not counted.
                         </div>
                     {% endif %}
 
                     <div class="correlation-list">
                         <div class="sync-row">
-                            <span class="sync-label">VirusTotal Verdict</span>
+                            <span class="sync-label">VirusTotal</span>
                             {% if report.vt.available == false %}
                                 <span class="text-muted">Unavailable</span>
                             {% else %}
@@ -291,7 +247,7 @@
                         </div>
 
                         <div class="sync-row">
-                            <span class="sync-label">AlienVault OTX Verdict</span>
+                            <span class="sync-label">AlienVault OTX</span>
                             {% if report.otx.available %}
                                 <span class="pill {{ report.otx.verdict }}">{{ report.otx.verdict }} ({{ report.otx.pulse_count }})</span>
                             {% else %}
@@ -301,18 +257,18 @@
 
                         {% if report.shodan and report.shodan.available %}
                             <div class="sync-row">
-                                <span class="sync-label">Shodan Attack Surface</span>
-                                <span class="sync-value-mono {% if report.shodan.vulns %}text-danger{% elif report.shodan.ports %}text-info{% else %}text-ok{% endif %}">
-                                    {{ report.shodan.ports | length }} Ports • {{ report.shodan.vulns | length }} CVEs{% if report.shodan.vuln_intel and report.shodan.vuln_intel.kev_count %} ({{ report.shodan.vuln_intel.kev_count }} KEV){% endif %}
+                                <span class="sync-label">Shodan</span>
+                                <span class="{% if report.shodan.vulns %}text-danger{% elif report.shodan.ports %}text-info{% else %}text-ok{% endif %}">
+                                    {{ report.shodan.ports | length }} ports, {{ report.shodan.vulns | length }} CVEs{% if report.shodan.vuln_intel and report.shodan.vuln_intel.kev_count %} ({{ report.shodan.vuln_intel.kev_count }} KEV){% endif %}
                                 </span>
                             </div>
                         {% endif %}
 
                         {% if report.correlation.geo_match is not none %}
                             <div class="sync-row">
-                                <span class="sync-label">Geolocation Attribution</span>
-                                <span class="sync-value-mono {% if report.correlation.geo_match %}text-ok{% else %}text-danger{% endif %}">
-                                    {% if report.correlation.geo_match %}MATCH ({{ report.vt.country }}){% else %}MISMATCH ({{ report.vt.country }} vs {{ report.otx.country }}){% endif %}
+                                <span class="sync-label">Country (VirusTotal and OTX)</span>
+                                <span class="{% if report.correlation.geo_match %}text-ok{% else %}text-danger{% endif %}">
+                                    {% if report.correlation.geo_match %}Same: {{ report.vt.country }}{% else %}Different: {{ report.vt.country }} and {{ report.otx.country }}{% endif %}
                                 </span>
                             </div>
                         {% endif %}
@@ -320,28 +276,28 @@
 
                     {% if intel %}
                         <div class="signal-group">
-                            <div class="metric-label">Platform Memory</div>
+                            <div class="metric-label">Seen on this platform</div>
                             <div class="correlation-list" style="margin-top: 6px;">
                                 <div class="sync-row">
                                     <span class="sync-label">First tracked</span>
-                                    <span class="sync-value-mono">{{ intel.first_seen }}</span>
+                                    <span>{{ intel.first_seen }}</span>
                                 </div>
                                 <div class="sync-row">
                                     <span class="sync-label">Seen by sources</span>
-                                    <span class="sync-value-mono">
+                                    <span>
                                         {{ intel.sources | length }}
                                         {% if intel.flagged_sources %}<span class="text-danger">({{ intel.flagged_sources | length }} flagged)</span>{% endif %}
                                     </span>
                                 </div>
                                 <div class="sync-row">
                                     <span class="sync-label">Report / post references</span>
-                                    <span class="sync-value-mono">{{ intel.report_count }}</span>
+                                    <span>{{ intel.report_count }}</span>
                                 </div>
                             </div>
                         </div>
 
                         <div class="signal-group">
-                            <div class="metric-label">Related Infrastructure ({{ intel.related | length }})</div>
+                            <div class="metric-label">Related infrastructure ({{ intel.related | length }})</div>
                             {% if intel.related %}
                                 <div class="correlation-list" style="margin-top: 6px;">
                                     {% for rel in intel.related[:15] %}
@@ -364,7 +320,7 @@
                     {% endif %}
 
                     <div class="signal-group">
-                        <div class="metric-label">Overlapping Tags &amp; Malware Signals</div>
+                        <div class="metric-label">Tags both sources use</div>
                         {% if report.correlation.shared_tags %}
                             <div class="tag-cloud">
                                 {% for tag in report.correlation.shared_tags %}
@@ -372,13 +328,13 @@
                                 {% endfor %}
                             </div>
                         {% else %}
-                            <div class="query-hint">No overlapping tag keywords across feeds.</div>
+                            <div class="query-hint">None in common.</div>
                         {% endif %}
                     </div>
 
                     {% if report.otx.available and not report.otx.whitelisted and (report.otx.adversaries or report.otx.malware_families) %}
                         <div class="signal-group">
-                            <div class="metric-label">OTX Threat Actor &amp; Malware Context</div>
+                            <div class="metric-label">Actors and malware named in OTX</div>
                             <div class="tag-cloud">
                                 {% for adv in report.otx.adversaries[:6] %}
                                     <span class="tag tag-danger">Actor: {{ adv }}</span>
@@ -393,13 +349,14 @@
 
                 <!-- RIGHT PANE -->
                 <section class="pane-right" aria-label="Provider Telemetry">
+                    <h2 class="section-heading">What each source reported</h2>
                     <div class="tab-bar" role="tablist">
                         <button type="button" class="tab-btn active" role="tab" aria-selected="true" aria-controls="vt-tab" onclick="switchTab('vt-tab', this)">
                             <span>VirusTotal</span>
                             <span class="tab-count">{{ report.vt.flagging_vendors | length }}</span>
                         </button>
                         <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="otx-tab" onclick="switchTab('otx-tab', this)">
-                            <span>AlienVault OTX</span>
+                            <span>OTX</span>
                             <span class="tab-count">{% if report.otx.available %}{{ report.otx.pulse_count }}{% else %}0{% endif %}</span>
                         </button>
                         <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="shodan-tab" onclick="switchTab('shodan-tab', this)">
@@ -408,7 +365,7 @@
                         </button>
                         {% set feed_views = report.source_views if report.source_views is defined else {} %}
                         <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="feeds-tab" onclick="switchTab('feeds-tab', this)">
-                            <span>Threat Feeds</span>
+                            <span>Feeds</span>
                             <span class="tab-count">{{ feed_views | length }}</span>
                         </button>
                         <button type="button" class="tab-btn" role="tab" aria-selected="false" aria-controls="whois-tab" onclick="switchTab('whois-tab', this)">
@@ -422,39 +379,41 @@
 
                     <!-- TAB 1: VIRUSTOTAL -->
                     <div id="vt-tab" class="tab-content active" role="tabpanel">
+                        <p class="tab-about">Antivirus engines and blocklists that checked it, and what they said.</p>
                         {% if report.vt.available == false %}
                             <p class="query-hint">VirusTotal unavailable: {{ report.vt.error }}</p>
                         {% elif report.vt.flagging_vendors %}
                             <div class="table-toolbar">
-                                <span class="metric-label">Flagging Security Engines</span>
+                                <span class="metric-label">Engines that flagged it</span>
                                 {% if report.vt.flagging_vendors | length > 10 %}
                                     <button type="button" id="toggle-vendors-btn" class="btn-secondary" onclick="toggleVendors()">
-                                        Show All ({{ report.vt.flagging_vendors | length }})
+                                        Show all ({{ report.vt.flagging_vendors | length }})
                                     </button>
                                 {% endif %}
                             </div>
                             <div class="table-wrap">
                                 <table>
                                     <thead>
-                                        <tr><th>Security Vendor</th><th>Classification</th></tr>
+                                        <tr><th>Engine</th><th>Classification</th></tr>
                                     </thead>
                                     <tbody>
                                         {% for item in report.vt.flagging_vendors %}
                                         <tr class="{% if loop.index > 10 %}hidden-vendor hidden-row{% endif %}">
                                             <td>{{ item.engine }}</td>
-                                            <td class="sync-value-mono text-danger">{{ item.result }}</td>
+                                            <td class="text-danger">{{ item.result }}</td>
                                         </tr>
                                         {% endfor %}
                                     </tbody>
                                 </table>
                             </div>
                         {% else %}
-                            <p class="query-hint">No VirusTotal security engines flagged this indicator.</p>
+                            <p class="query-hint">No VirusTotal engine flagged this indicator.</p>
                         {% endif %}
                     </div>
 
                     <!-- TAB 2: ALIENVAULT OTX -->
                     <div id="otx-tab" class="tab-content" role="tabpanel">
+                        <p class="tab-about">Threat reports about it, shared by the AlienVault OTX community.</p>
                         {% if not report.otx.available %}
                             <p class="query-hint">{{ report.otx.error }}</p>
                         {% else %}
@@ -462,7 +421,7 @@
                                 <div class="otx-summary-box">
                                     {% if report.otx.file_score is not none %}
                                         <div class="otx-summary-row">
-                                            <span class="metric-label">OTX File Risk Score:</span>
+                                            <span class="metric-label">OTX file score</span>
                                             <strong class="sync-value-mono {% if report.otx.file_score >= 7 %}text-danger{% elif report.otx.file_score >= 4 %}text-warn{% else %}text-ok{% endif %}">
                                                 {{ report.otx.file_score }} / 10
                                             </strong>
@@ -471,7 +430,7 @@
 
                                     {% if report.otx.av_detections %}
                                         <div class="otx-summary-row">
-                                            <div class="metric-label">OTX Antivirus Detections</div>
+                                            <div class="metric-label">OTX antivirus detections</div>
                                             <div class="tag-cloud">
                                                 {% for av in report.otx.av_detections %}
                                                     <span class="tag tag-danger">{{ av }}</span>
@@ -482,7 +441,7 @@
 
                                     {% if report.otx.yara_detections %}
                                         <div class="otx-summary-row">
-                                            <div class="metric-label">OTX YARA Rule Matches</div>
+                                            <div class="metric-label">OTX YARA matches</div>
                                             <div class="tag-cloud">
                                                 {% for yara in report.otx.yara_detections %}
                                                     <span class="tag tag-warn">{{ yara }}</span>
@@ -495,17 +454,17 @@
 
                             {% if report.otx.pulses %}
                                 <div class="table-toolbar">
-                                    <span class="metric-label">Correlated Threat Pulses ({{ report.otx.pulses | length }})</span>
+                                    <span class="metric-label">Pulses ({{ report.otx.pulses | length }})</span>
                                     {% if report.otx.pulses | length > 10 %}
                                         <button type="button" id="toggle-pulses-btn" class="btn-secondary" onclick="togglePulses()">
-                                            Show All ({{ report.otx.pulses | length }})
+                                            Show all ({{ report.otx.pulses | length }})
                                         </button>
                                     {% endif %}
                                 </div>
                                 <div class="table-wrap">
                                     <table>
                                         <thead>
-                                            <tr><th>Pulse Name</th><th>Adversary</th><th>Created</th></tr>
+                                            <tr><th>Pulse</th><th>Adversary</th><th>Created</th></tr>
                                         </thead>
                                         <tbody>
                                             {% for pulse in report.otx.pulses %}
@@ -519,7 +478,7 @@
                                                     {% endif %}
                                                 </td>
                                                 <td class="sync-value-mono text-warn">{{ pulse.adversary }}</td>
-                                                <td class="sync-value-mono text-muted" style="white-space: nowrap;">{{ pulse.created }}</td>
+                                                <td class="text-muted" style="white-space: nowrap;">{{ pulse.created }}</td>
                                             </tr>
                                             {% endfor %}
                                         </tbody>
@@ -533,15 +492,16 @@
 
                     <!-- TAB 3: SHODAN INTERNETDB -->
                     <div id="shodan-tab" class="tab-content" role="tabpanel">
+                        <p class="tab-about">Open ports and known weaknesses seen on the server.</p>
                         {% if not report.shodan or not report.shodan.available %}
                             <p class="query-hint">{{ report.shodan.reason if report.shodan else "Shodan InternetDB data unavailable." }}</p>
                         {% else %}
                             <div class="query-hint" style="margin-top: 0; margin-bottom: 14px;">
-                                Passive attack surface for target IP: <strong class="sync-value-mono" style="color: var(--text-primary);">{{ report.shodan.target_ip }}</strong>
+                                Seen by Shodan on <strong class="sync-value-mono" style="color: var(--text-primary);">{{ report.shodan.target_ip }}</strong>
                             </div>
 
                             <div class="signal-group" style="margin-top: 0;">
-                                <div class="metric-label">Exposed Open Ports ({{ report.shodan.ports | length }})</div>
+                                <div class="metric-label">Open ports ({{ report.shodan.ports | length }})</div>
                                 {% if report.shodan.ports %}
                                     <div class="tag-cloud">
                                         {% for port in report.shodan.ports %}
@@ -554,7 +514,7 @@
                             </div>
 
                             <div class="signal-group">
-                                <div class="metric-label">Known Vulnerabilities / CVEs ({{ report.shodan.vulns | length }})</div>
+                                <div class="metric-label">CVEs ({{ report.shodan.vulns | length }})</div>
                                 {% set vi = report.shodan.vuln_intel if report.shodan.vuln_intel is defined else none %}
                                 {% if vi and vi.available and vi.cves %}
                                     <div class="query-hint" style="margin: 6px 0 10px;">
@@ -589,8 +549,8 @@
                                                     <td class="sync-value-mono {% if c.epss is not none and c.epss >= 0.1 %}text-warn{% elif c.epss is none %}text-muted{% endif %}">
                                                         {% if c.epss is not none %}{{ '%.1f' | format(c.epss * 100) }}%{% else %}n/a{% endif %}
                                                     </td>
-                                                    <td class="sync-value-mono text-muted">
-                                                        {% if c.percentile is not none %}{{ '%.0f' | format(c.percentile * 100) }}th{% else %}&mdash;{% endif %}
+                                                    <td class="text-muted">
+                                                        {% if c.percentile is not none %}{% set pct = (c.percentile * 100) | round | int %}{{ pct }}{{ 'th' if pct in (11, 12, 13) else {1: 'st', 2: 'nd', 3: 'rd'}.get(pct % 10, 'th') }}{% else %}&mdash;{% endif %}
                                                     </td>
                                                 </tr>
                                                 {% endfor %}
@@ -599,7 +559,7 @@
                                     </div>
                                     {% if vi.cves | length > 10 %}
                                         <button type="button" id="toggle-cves-btn" class="btn-secondary" style="margin-top: 10px;" onclick="toggleCves()">
-                                            Show All ({{ vi.cves | length }})
+                                            Show all ({{ vi.cves | length }})
                                         </button>
                                     {% endif %}
                                 {% elif report.shodan.vulns %}
@@ -615,7 +575,7 @@
 
                             {% if report.shodan.hostnames %}
                                 <div class="signal-group">
-                                    <div class="metric-label">Reverse DNS / Hostnames</div>
+                                    <div class="metric-label">Hostnames</div>
                                     <div class="tag-cloud">
                                         {% for host in report.shodan.hostnames %}
                                             <span class="tag">{{ host }}</span>
@@ -626,7 +586,7 @@
 
                             {% if report.shodan.tags %}
                                 <div class="signal-group">
-                                    <div class="metric-label">Service Tags</div>
+                                    <div class="metric-label">Shodan tags</div>
                                     <div class="tag-cloud">
                                         {% for stag in report.shodan.tags %}
                                             <span class="tag">{{ stag }}</span>
@@ -639,6 +599,7 @@
 
                     <!-- TAB: THREAT FEEDS (plug-in connectors) -->
                     <div id="feeds-tab" class="tab-content" role="tabpanel">
+                        <p class="tab-about">Answers from the other lookup services and blocklists.</p>
                         {% if feed_views %}
                             {% for name, view in feed_views.items() %}
                                 <div class="feed-block">
@@ -659,27 +620,40 @@
                                 </div>
                             {% endfor %}
                         {% else %}
-                            <p class="query-hint">No additional threat feeds returned data for this indicator. Hover over the source chips above to see why.</p>
+                            <p class="query-hint">No other threat feed has a record of this indicator.</p>
                         {% endif %}
                     </div>
 
                     <!-- TAB 4: WHOIS -->
                     <div id="whois-tab" class="tab-content" role="tabpanel">
+                        <p class="tab-about">Who registered or owns it, and since when.</p>
                         {% set whois_data = report.whois if report.whois is defined else (report.vt.whois if report.vt.whois is defined else none) %}
                         {% if report.offline %}
                             <p class="query-hint">WHOIS was not checked: no saved lookup for this indicator, and live sources could not be asked.</p>
-                        {% elif whois_data %}
-                            {% if whois_data is string %}
-                                <pre class="whois-pre">{{ whois_data }}</pre>
-                            {% elif whois_data.raw is defined and whois_data.raw %}
-                                <pre class="whois-pre">{{ whois_data.raw }}</pre>
-                            {% else %}
+                        {% elif whois_data is string %}
+                            <pre class="whois-pre">{{ whois_data }}</pre>
+                        {% elif whois_data and (whois_data.raw or whois_data.rdap or whois_data.rdap_error or whois_data.available) %}
+                            {% set rd = whois_data.rdap %}
+                            {% if rd %}
                                 <div class="correlation-list">
-                                    {% for k, v in whois_data.items() if v %}
-                                        <div class="sync-row">
-                                            <span class="sync-label">{{ k | replace('_', ' ') | title }}</span>
-                                            <span class="sync-value-mono">{{ v if v is string else (v | join(', ') if v is iterable else v) }}</span>
-                                        </div>
+                                    {% for label, v in [('Owner', rd.owner), ("Owner's country", rd.country), ('Address range', rd.range), ('Domain', rd.domain), ('Registrar', rd.registrar), ('Registered', rd.registered), ('Last changed', rd.changed), ('Registry', rd.registry)] if v %}
+                                        <div class="sync-row"><span class="sync-label">{{ label }}</span><span class="sync-value-mono">{{ v }}</span></div>
+                                    {% endfor %}
+                                </div>
+                                <p class="query-hint">The WHOIS record {{ 'did not name the owner' if whois_data.raw else 'was empty' }}, so the registry was asked directly.{% if rd.owner %} The owner is often a hosting company, and its servers can be in another country.{% endif %}</p>
+                            {% elif whois_data.raw and whois_gap %}
+                                {# only the regional registry answered: its address is not the owner's #}
+                                <p class="plain-notice">This record is incomplete. It comes from a registry that hands out addresses, and does not name the owner{% if report.vt.as_owner and report.vt.as_owner != 'N/A' %}. VirusTotal gives the network as <strong>{{ report.vt.as_owner }}</strong>{% if report.vt.country and report.vt.country != 'N/A' %}, country {{ report.vt.country }}{% endif %}{% endif %}. {% if whois_data.rdap_error %}Asking the registry also failed: {{ whois_data.rdap_error }}. {% endif %}Press Look up to try again.</p>
+                            {% elif whois_data.rdap_error %}
+                                <p class="query-hint">No owner found: {{ whois_data.rdap_error }}. Press Look up to try again.</p>
+                            {% endif %}
+                            {% if whois_data.raw %}
+                                {% if rd %}<details class="ai-sent"><summary>Original WHOIS text</summary><pre class="whois-pre">{{ whois_data.raw }}</pre></details>
+                                {% else %}<pre class="whois-pre">{{ whois_data.raw }}</pre>{% endif %}
+                            {% elif not rd and not whois_data.rdap_error %}
+                                <div class="correlation-list">
+                                    {% for label, v in [('Registrar', whois_data.registrar), ('Registered', whois_data.creation_date)] if v and v != 'N/A' %}
+                                        <div class="sync-row"><span class="sync-label">{{ label }}</span><span class="sync-value-mono">{{ v }}</span></div>
                                     {% endfor %}
                                 </div>
                             {% endif %}
@@ -690,12 +664,13 @@
 
                     <!-- TAB 5: SIGHTINGS (cross-source memory) -->
                     <div id="sightings-tab" class="tab-content" role="tabpanel">
+                        <p class="tab-about">Every time one of your collected sources mentioned it.</p>
                         {% if intel and intel.sightings %}
                             <div class="table-toolbar">
-                                <span class="metric-label">Every source that has reported on this indicator</span>
+                                <span class="metric-label">Every source that reported it</span>
                                 {% set _srcs = intel.sightings | map(attribute='source') | join(' ') %}
                                 {% if 'rss:' in _srcs or 'github:' in _srcs or 'telegram:' in _srcs or 'bluesky:' in _srcs %}
-                                    <a class="related-link" href="/library?q={{ submitted_value | urlencode }}">Read the articles in the Library →</a>
+                                    <a class="related-link" data-no-export href="/library?q={{ submitted_value | urlencode }}">Read the articles in the Library →</a>
                                 {% endif %}
                             </div>
                             <div class="table-wrap">
@@ -718,7 +693,7 @@
                                                     <a class="related-link" href="https://github.com/{{ s.source[7:] }}/blob/HEAD/{{ s.source_ref }}" target="_blank" rel="noopener noreferrer">{{ s.context }} ↗</a>
                                                 {% else %}{{ s.context }}{% endif %}
                                             </td>
-                                            <td class="sync-value-mono text-muted" style="white-space: nowrap;">{{ s.observed_at or s.recorded }}</td>
+                                            <td class="text-muted" style="white-space: nowrap;">{{ s.observed_at or s.recorded }}</td>
                                         </tr>
                                         {% endfor %}
                                     </tbody>
@@ -770,7 +745,7 @@
         vendorsExpanded = !vendorsExpanded;
         rows.forEach((row) => row.classList.toggle('hidden-row', !vendorsExpanded));
         if (btn) {
-            btn.textContent = vendorsExpanded ? 'Show Top 10' : `Show All (${rows.length + 10})`;
+            btn.textContent = vendorsExpanded ? 'Show top 10' : `Show all (${rows.length + 10})`;
         }
     }
 
@@ -781,7 +756,7 @@
         pulsesExpanded = !pulsesExpanded;
         rows.forEach((row) => row.classList.toggle('hidden-row', !pulsesExpanded));
         if (btn) {
-            btn.textContent = pulsesExpanded ? 'Show Top 10' : `Show All (${rows.length + 10})`;
+            btn.textContent = pulsesExpanded ? 'Show top 10' : `Show all (${rows.length + 10})`;
         }
     }
 
@@ -792,7 +767,7 @@
         cvesExpanded = !cvesExpanded;
         rows.forEach((row) => row.classList.toggle('hidden-row', !cvesExpanded));
         if (btn) {
-            btn.textContent = cvesExpanded ? 'Show Top 10' : `Show All (${rows.length + 10})`;
+            btn.textContent = cvesExpanded ? 'Show top 10' : `Show all (${rows.length + 10})`;
         }
     }
 

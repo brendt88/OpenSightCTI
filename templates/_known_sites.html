@@ -1,0 +1,13 @@
+{# Well-known sites and services named in the text: not counted as indicators, not in the ticket's block lists. #}
+{% if t.known %}
+<section class="card-section" id="known-sites">
+    <h2 class="section-heading">Well-known sites</h2>
+    <p class="tab-about">Not counted as indicators, and never added to block lists. Look one up if it seems out of place.</p>
+    <div class="table-wrap">
+        <table class="file-table site-table">
+            <thead><tr><th>Site</th><th>What to know</th><th></th></tr></thead>
+            <tbody>{% for r in t.known %}{% include "_known_row.html" %}{% endfor %}</tbody>
+        </table>
+    </div>
+</section>
+{% endif %}

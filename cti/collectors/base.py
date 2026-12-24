@@ -7,6 +7,7 @@ To add one: subclass Collector in cti/collectors/, decorate with @register, impo
 cti/collectors/__init__.py. The scheduler handles timing, catch-up, errors and logging.
 """
 import json
+import threading
 import time
 from typing import Dict, Optional
 
@@ -37,6 +38,10 @@ class Collector:
         """Called when the user presses Run now / Collect all (before the run is queued).
         Collectors with their own per-source schedules (RSS feeds) use it to make every source due."""
 
+    def due_ids(self) -> Optional[set]:
+        """Ids of the sources this job would check now, for the progress count. None = the job is one single download."""
+        return None
+
     def run(self, ctx: "CollectorContext") -> Optional[str]:
         """Do one collection pass. Return a short summary message (or None). Raise on failure."""
         raise NotImplementedError
@@ -57,12 +62,43 @@ class CollectorContext:
         self.deadline = self.started + collector.max_run_seconds
         self.items = 0          # count of NEW items this run (shown in the UI)
         self.notes = []
+        self.stopped = False    # the user paused this job
+        # Progress, kept by each(). The lock keeps a source from being missed or counted twice while it changes state
+        self.lock = threading.Lock()
+        self.remaining = None   # ids still to do (None = not started)
+        self.active = None      # id being checked now
+        self.done = 0
+        self.unfinished = 0     # reached, but left for the next run (time, offline or paused)
 
     # --- time budget ---
     def time_left(self) -> bool:
         """Collectors should check this between pages/channels and stop early when False.
         The saved checkpoint means the next run carries on where this one stopped."""
-        return time.time() < self.deadline and not connectivity.is_offline()
+        return time.time() < self.deadline and not self.stopped and not connectivity.is_offline()
+
+    # --- progress ---
+    def each(self, sources):
+        """Go through the sources one by one, counting them. One that is paused or removed meanwhile is left out."""
+        self.remaining = [s["id"] for s in sources]
+        for source in sources:
+            wanted = source["id"] in self.collector.due_ids()
+            self._later = not self.time_left()
+            with self.lock:
+                self.remaining.pop(0)
+                self.active = source["id"] if wanted and not self._later else None
+            if not wanted:
+                continue
+            yield source
+            with self.lock:
+                self.active = None
+                if self._later:
+                    self.unfinished += 1
+                else:
+                    self.done += 1
+
+    def postpone(self):
+        """The source being checked could not be done now and is left for the next run."""
+        self._later = True
 
     # --- checkpoints ---
     def get_checkpoint(self, key: str, default=None):

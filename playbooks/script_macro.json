@@ -14,7 +14,7 @@
       {"id": "block_urls", "when": "has_urls", "text": "Block the address(es) the script contacted: {urls}."}
     ]},
     {"name": "Investigate", "steps": [
-      {"id": "decode", "text": "Read the decoded command (Decoder section above) and list every action it takes: download, persistence, defence evasion."},
+      {"id": "decode", "text": "Read the decoded command (What these commands do, above) and list every action it takes: download, persistence, defence evasion."},
       {"id": "parent", "text": "Find the document or file that started the script (the parent process) and how it arrived: email, download, share.", "query": "kql"},
       {"id": "payload_decision", "decision": true, "text": "Did the downloaded payload run? Look for a new process or file right after the script in the host timeline. If yes: also follow the Malware / C2 playbook. If no: the attack was probably stopped at the script stage."},
       {"id": "persistence", "when": "persistence", "text": "The script created persistence (scheduled task / Run key): list and remove it on {host}."},

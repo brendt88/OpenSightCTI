@@ -17,6 +17,9 @@ class GitHubReposCollector(Collector):
     def on_manual_run(self):
         github.mark_all_due()
 
+    def due_ids(self):
+        return {s["id"] for s in github.due_repos()}
+
     def run(self, ctx):
         github.ensure_seeded()
         repos = github.due_repos()
@@ -24,10 +27,11 @@ class GitHubReposCollector(Collector):
             return "No repositories due"
         checked = failed = commits = files = iocs = waiting = 0
         quota_note = None
-        for r in repos:
+        for r in ctx.each(repos):
             if quota_note or not ctx.time_left():
                 waiting += 1
                 github.mark_due(r["id"])
+                ctx.postpone()
                 continue
             try:
                 stats = github.check_repo(r, ctx)
@@ -35,6 +39,7 @@ class GitHubReposCollector(Collector):
                 quota_note = str(exc)
                 waiting += 1
                 github.mark_due(r["id"])
+                ctx.postpone()
                 continue
             except Exception as exc:
                 failed += 1

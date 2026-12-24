@@ -1,44 +1,43 @@
 {# Shared indicator results: used by Bulk Extract and Library article pages.
    Expects: groups, suppressed, summary, export (see analyze_text in app.py). #}
             {% if summary.kept %}
-                <div class="coverage-bar">
-                    <span class="metric-label">Found</span>
-                    {% for key, label in [('url','URLs'),('domain','Domains'),('ip','IPs'),('hash','Hashes'),('email','Emails'),('cve','CVEs'),('attack','ATT&CK'),('telegram','Telegram')] %}
-                        {% if summary.counts.get(key) %}<span class="cov-chip cov-ok">{{ summary.counts[key] }} {{ label }}</span>{% endif %}
+                <p class="found-line">
+                    {% if summary.listed %}<span class="text-danger" title="Exact matches in the blocklists saved on this computer">{{ summary.listed }} on your blocklists</span>
+                    {% elif summary.feeds_loaded %}<span>None on your blocklists</span>
+                    {% else %}<span class="text-warn" title="Run the blocklist feeds on the Collection page">Blocklists not downloaded yet</span>{% endif %}
+                    {% if summary.known %}<span title="In your past lookups or collected articles">{{ summary.known }} seen before{% if summary.flagged %}, <span class="text-danger">{{ summary.flagged }} of them flagged</span>{% endif %}</span>{% endif %}
+                </p>
+            {% endif %}
+            {% if groups %}
+                {# Same row of buttons as on Alert Triage. Red only marks a group with something on a blocklist #}
+                <nav class="section-nav" aria-label="Jump to a type of indicator">
+                    <span class="section-nav-label">Jump to</span>
+                    {% for g in groups %}
+                        <a class="section-chip" href="#found-{{ g.key }}">{{ g.label }} <span class="chip-count">{{ g.total }}</span>{% if g.listed %} <span class="chip-bad" title="{{ g.listed }} on your blocklists">{{ g.listed }} listed</span>{% endif %}</a>
                     {% endfor %}
-                    {% if summary.listed %}
-                        <span class="cov-chip cov-ok cov-MALICIOUS" title="Exact matches in the local blocklist feeds">{{ summary.listed }} on blocklists</span>
-                    {% elif not summary.feeds_loaded %}
-                        <span class="cov-chip cov-skipped" title="Run the blocklist feeds on the Collection page">blocklists not downloaded yet</span>
-                    {% endif %}
-                    {% if summary.known %}
-                        <span class="cov-chip cov-ok {{ 'cov-MALICIOUS' if summary.flagged else '' }}"
-                              title="Indicators the platform has seen before (past lookups or collected sightings)">
-                            {{ summary.known }} seen before{% if summary.flagged %} · {{ summary.flagged }} flagged{% endif %}
-                        </span>
-                    {% endif %}
-                </div>
+                    {% if summary.suppressed %}<a class="section-chip" href="#found-filtered" onclick="document.querySelector('#found-filtered details').open = true">Filtered out <span class="chip-count">{{ summary.suppressed }}</span></a>{% endif %}
+                </nav>
             {% endif %}
 
             <section class="card-section">
                 {% for g in groups %}
-                    <div class="signal-group" {% if loop.first %}style="margin-top: 0;"{% endif %}>
-                        <h2 class="section-heading">{{ g.label }} ({{ g.total or (g.rows | length) }}){% if g.hidden %} <span class="text-muted" style="font-weight: 400;">· showing the first {{ g.rows | length }}; Copy / Download CSV include all</span>{% endif %}</h2>
+                    <div class="signal-group" id="found-{{ g.key }}" {% if loop.first %}style="margin-top: 0;"{% endif %}>
+                        <h2 class="section-heading">{{ g.label }} <span class="heading-count">{{ g.total or (g.rows | length) }}{% if g.hidden %}, showing the first {{ g.rows | length }}. Copy and Download CSV include all{% endif %}</span></h2>
                         <div class="table-wrap">
-                            <table>
+                            <table class="ioc-table">
                                 <thead>
-                                    <tr><th>Indicator</th><th>Seen</th><th>Context</th><th>Blocklists</th><th>Platform memory</th><th></th></tr>
+                                    <tr><th>Indicator</th><th>Seen</th><th>Context</th><th>Blocklists</th><th>Seen before</th><th></th></tr>
                                 </thead>
                                 <tbody>
                                     {% for r in g.rows %}
                                     <tr>
                                         <td class="sync-value-mono" style="word-break: break-all; min-width: 180px;">
                                             {{ r.defanged }}
-                                            {% if r.subtype %}<span class="text-muted"> · {{ r.subtype }}</span>{% endif %}
+                                            {% if r.subtype %}<span class="text-muted" style="white-space: nowrap;"> {{ r.subtype }}</span>{% endif %}
                                             {% if r.defanged_in_source %}<div class="collector-desc">defanged in source</div>{% endif %}
                                         </td>
-                                        <td class="sync-value-mono text-muted">{{ r.count }}×</td>
-                                        <td class="extract-context">{{ r.ctx_pre }}<mark>{{ r.ctx_match }}</mark>{{ r.ctx_post }}</td>
+                                        <td class="text-muted">{{ r.count }}×</td>
+                                        <td class="extract-context">{{ r.ctx_pre }}{% if r.ctx_match %}<mark>{{ r.ctx_match }}</mark>{% endif %}{{ r.ctx_post }}</td>
                                         <td>
                                             {% for m in r.listed %}
                                                 <span class="tag {{ 'tag-danger' if m.verdict == 'MALICIOUS' else ('tag-warn' if m.how == 'hosts_listed_urls' else 'tag-info') }}"
@@ -52,7 +51,7 @@
                                                 {% if r.known.flagged %}
                                                     <span class="tag tag-danger" title="{{ r.known.sources | join(', ') }}">flagged by {{ r.known.flagged }}</span>
                                                 {% else %}
-                                                    <span class="tag tag-info" title="{{ r.known.sources | join(', ') }}">seen · {{ r.known.sources | length }} source(s)</span>
+                                                    <span class="tag " title="{{ r.known.sources | join(', ') }}">seen by {{ r.known.sources | length }} source{{ '' if r.known.sources | length == 1 else 's' }}</span>
                                                 {% endif %}
                                             {% elif r.lookupable %}
                                                 <span class="text-muted">new</span>
@@ -62,9 +61,9 @@
                                         </td>
                                         <td style="white-space: nowrap;">
                                             {% if r.lookupable %}
-                                                <a class="btn-secondary" href="/?ioc={{ r.value | urlencode }}" title="Open in Quick Lookup (click Enrich there to query sources)">Look up →</a>
+                                                <a class="btn-secondary" href="/?ioc={{ r.value | urlencode }}" title="Open in Quick Lookup">Look up</a>
                                             {% elif r.type == 'cve' %}
-                                                <a class="btn-secondary" href="/cve/{{ r.value | upper }}" title="KEV, EPSS, public exploits and articles for this CVE">CVE intel →</a>
+                                                <a class="btn-secondary" href="/cve/{{ r.value | upper }}" title="KEV, EPSS, public exploits and articles for this CVE">CVE details</a>
                                             {% elif r.type == 'attack' %}
                                                 <a class="related-link" target="_blank" rel="noopener noreferrer"
                                                    href="https://attack.mitre.org/{{ 'tactics' if r.value.startswith('TA') else 'techniques' }}/{{ r.value | replace('.', '/') }}/">ATT&amp;CK ↗</a>
@@ -82,10 +81,10 @@
             </section>
 
             {% if suppressed %}
-                <section class="card-section">
+                <section class="card-section" id="found-filtered">
                     <details>
                         <summary class="section-heading" style="cursor: pointer; margin: 0;">
-                            Filtered out ({{ suppressed | length }}): likely false positives, with the reason
+                            Filtered out <span class="heading-count">{{ summary.suppressed }} likely false positive{{ '' if summary.suppressed == 1 else 's' }}, with the reason{% if summary.suppressed > suppressed | length %}. Showing the first {{ suppressed | length }}{% endif %}</span>
                         </summary>
                         <div class="table-wrap" style="margin-top: 10px;">
                             <table>
@@ -118,7 +117,8 @@
     }
 
     function downloadCsv() {
-        const esc = (v) => `"${String(v).replace(/"/g, '""')}"`;
+        // A leading apostrophe stops spreadsheets from running a cell such as =1+1 as a formula
+        const esc = (v) => `"${String(v).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
         const rows = [['type', 'value', 'defanged', 'count'].join(',')]
             .concat(EXTRACTED.map((i) => [i.type, i.value, i.defanged, i.count].map(esc).join(',')));
         const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8' });

@@ -76,6 +76,7 @@ class Scrubber:
         self.strict = bool(strict)
         self.keep = {k.lower() for k in keep if k}
         self.removed = set()
+        self.defang = defang_text
 
     def _note(self, what):
         self.removed.add(what)
@@ -149,7 +150,7 @@ class Scrubber:
             self._note("internal host names")
         if self.strict and free:
             s = self._strict(s)
-        return defang_text(s)
+        return self.defang(s)
 
     def _strict(self, s):
         def _file(m):

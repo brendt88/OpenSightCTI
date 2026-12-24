@@ -17,9 +17,9 @@ import ipaddress
 import re
 import uuid
 from datetime import datetime, timezone
-from urllib.parse import urlsplit
 
 from .extract import defang
+from .feeds import url_host
 from .noise import platform_of
 
 LEVELS = ("MALICIOUS", "SUSPICIOUS", "UNKNOWN", "CLEAN")
@@ -70,7 +70,7 @@ def select(rows, include_unknown=False, page_level=None):
             domains.append(v.lower())
         elif r["type"] == "url":
             urls.append(v)
-            host = (urlsplit(v).hostname or "").lower()
+            host = url_host(v) or ""
             # Hunt the URL's host too, unless it is a shared platform (github.com, drive.google.com...)
             if host and not platform_of(host):
                 if host.replace(".", "").isdigit() or ":" in host:
@@ -105,7 +105,7 @@ def _yaml(v):
 
 # ---------------------------------------------------------------- KQL (Defender XDR / Sentinel)
 
-def kql(sel, lookback="7d", email=None, asset=None):
+def kql(sel, lookback="7d", email=None, asset=None, files=None):
     ago = LOOKBACKS.get(lookback, LOOKBACKS["7d"])[0]
     parts = [f"// OpenSightCTI hunting queries. Generated {_now()}. Lookback: {ago}.",
              "// Microsoft Defender XDR advanced hunting tables; the Sentinel firewall query uses CommonSecurityLog.",
@@ -150,13 +150,16 @@ UrlClickEvents
 | project Timestamp, AccountUpn, Url, ActionType, IsClickedThrough, NetworkMessageId""")
     for algo, col in (("sha256", "SHA256"), ("sha1", "SHA1"), ("md5", "MD5")):
         if sel["hashes"][algo]:
+            # Microsoft's own column notes: "This field is usually not populated: use the SHA1 column when available"
+            note = ". Defender often leaves SHA256 empty, so no result is not proof: search the SHA1 or file name too" if algo == "sha256" else ""
             parts.append(f"""
-// Files and processes matching the {algo.upper()} hashes
+// Files and processes matching the {algo.upper()} hashes{note}
 let iocHashes = dynamic([{_kql(sel["hashes"][algo])}]);
 union DeviceFileEvents, DeviceProcessEvents, DeviceImageLoadEvents
 | where Timestamp > ago({ago})
-| where {col} in (iocHashes)
-| project Timestamp, DeviceName, ActionType, FileName, FolderPath, {col}, ProcessCommandLine, InitiatingProcessFileName, AccountName
+| where {col} in~ (iocHashes)
+| extend Account = coalesce(AccountName, InitiatingProcessAccountName)
+| project Timestamp, DeviceName, ActionType, FileName, FolderPath, {col}, ProcessCommandLine, InitiatingProcessFileName, Account
 | order by Timestamp desc""")
     if email and (email.get("sender_domains") or email.get("sender_addresses") or email.get("subject")):
         conds = []
@@ -177,53 +180,126 @@ EmailEvents
 | order by Timestamp desc""")
     if len(parts) == 3:
         parts.append("\n// No malicious or suspicious indicators selected. Tick 'include unknown' to hunt the unknowns too.")
+    parts += kql_files(files, ago)
     parts += kql_asset(asset, lookback) if asset else []
     return "\n".join(parts).strip() + "\n"
 
 
 # ---------------------------------------------------------------- SPL (Splunk, CIM field names)
 
-def spl(sel, lookback="7d", email=None, asset=None):
+# Splunk's "stats ... by X" silently drops every event that has no X, and many log sources only fill in some of these
+SPL_DEST = "| eval dest=coalesce(dest, dvc, ComputerName, Computer, host)"
+SPL_SRC = "| eval src=coalesce(src, src_ip, ComputerName, Computer, host)"
+
+
+# The comment that names a search goes after its first line: Splunk warns that a comment in front of the command that
+# starts a search can make it fail.
+def spl(sel, lookback="7d", email=None, asset=None, files=None):
     earliest = LOOKBACKS.get(lookback, LOOKBACKS["7d"])[1]
-    parts = [f"``` OpenSightCTI hunting searches. Generated {_now()}. Uses Splunk CIM field names: set index / sourcetype for your environment. ```"]
+    parts = [f"``` OpenSightCTI hunting searches. Generated {_now()}. Splunk 8.1 or newer. ```",
+             "``` Run each block separately. Fields follow the Splunk CIM add-ons. Replace index=* with your own indexes: it is slow. ```"]
     if sel["ips"]:
         parts.append(f"""
-``` Network traffic to or from the suspicious IPs ```
 index=* earliest={earliest} (dest_ip IN ({_spl(sel["ips"])}) OR src_ip IN ({_spl(sel["ips"])}))
+``` Network traffic to or from the suspicious IPs ```
+| fillnull value="unknown" src_ip dest_ip
 | stats count min(_time) as first_seen max(_time) as last_seen values(action) as action values(dest_port) as dest_port by src_ip dest_ip
 | convert ctime(first_seen) ctime(last_seen)""")
     if sel["domains"]:
         wild = sel["domains"] + ["*." + d for d in sel["domains"]]
         parts.append(f"""
-``` DNS lookups and web requests for the suspicious domains (subdomains included) ```
 index=* earliest={earliest} (query IN ({_spl(wild)}) OR url_domain IN ({_spl(wild)}) OR dest_host IN ({_spl(wild)}))
+``` DNS lookups and web requests for the suspicious domains (subdomains included) ```
+{SPL_SRC}
 | stats count min(_time) as first_seen max(_time) as last_seen values(query) as query values(url) as url by src
 | convert ctime(first_seen) ctime(last_seen)""")
     if sel["urls"]:
         parts.append(f"""
-``` Web requests for the exact URLs ```
 index=* earliest={earliest} url IN ({_spl(sel["urls"])})
+``` Web requests for the exact URLs ```
+{SPL_SRC}
 | stats count min(_time) as first_seen max(_time) as last_seen values(user) as user by src url
 | convert ctime(first_seen) ctime(last_seen)""")
     all_hashes = [h for v in sel["hashes"].values() for h in v]
     if all_hashes:
         sysmon = " OR ".join(f'Hashes="*{h}*"' for h in all_hashes)
         parts.append(f"""
-``` Files / processes with the suspicious hashes (CIM file_hash, plus Sysmon's Hashes field) ```
 index=* earliest={earliest} (file_hash IN ({_spl(all_hashes)}) OR {sysmon})
+``` Files / processes with the suspicious hashes (CIM file_hash, plus Sysmon's Hashes field) ```
+{SPL_DEST}
 | stats count min(_time) as first_seen max(_time) as last_seen values(file_name) as file_name values(process) as process by dest
 | convert ctime(first_seen) ctime(last_seen)""")
     if email and (email.get("sender_domains") or email.get("sender_addresses")):
         senders = ['"*@' + d + '"' for d in email.get("sender_domains") or []] + \
                   ['"' + a.replace('"', '') + '"' for a in email.get("sender_addresses") or []]
         parts.append(f"""
-``` Other recipients of this email campaign (CIM Email data model fields) ```
 index=* earliest={earliest} (src_user IN ({", ".join(senders)}){(' OR subject=' + _spl([email["subject"]])) if email.get("subject") else ""})
+``` Other recipients of this email campaign (CIM Email data model fields) ```
+| fillnull value="unknown" src_user
 | stats count values(recipient) as recipient values(subject) as subject by src_user""")
-    if len(parts) == 1:
+    if len(parts) == 2:
         parts.append("\n``` No malicious or suspicious indicators selected. Tick 'include unknown' to hunt the unknowns too. ```")
+    parts += spl_files(files, earliest)
     parts += spl_asset(asset, lookback) if asset else []
     return "\n".join(parts).strip() + "\n"
+
+
+# ---------------------------------------------------------------- files named in the alert (cti/files.py)
+
+def _file_names(files):
+    """(names to search, names of Windows programs seen in the wrong folder)"""
+    ok = [f for f in files or [] if re.fullmatch(r"[^\\/:*?\"<>|\r\n`]{1,200}", f.get("name") or "")]
+    uniq = lambda xs: list(dict.fromkeys(xs))
+    return uniq([f["name"] for f in ok if f.get("mark") != "bad"]), uniq([f["name"] for f in ok if f.get("mark") == "bad"])
+
+
+def kql_files(files, ago):
+    names, disguised = _file_names(files)
+    parts = []
+    if names:
+        parts.append(f"""
+// Devices with the file names from the alert, or a command that mentions them (a name proves nothing: check hash and folder)
+let fileNames = dynamic([{_kql(names)}]);
+union DeviceProcessEvents, DeviceFileEvents, DeviceImageLoadEvents
+| where Timestamp > ago({ago})
+| where FileName in~ (fileNames) or ProcessCommandLine has_any (fileNames)
+| summarize Events = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), Folders = make_set(FolderPath, 10),
+            Commands = make_set(ProcessCommandLine, 5), Hashes = make_set(coalesce(SHA1, SHA256), 10) by DeviceName, FileName
+| order by LastSeen desc""")
+    if disguised:
+        parts.append(f"""
+// Windows program names running from outside the Windows folder
+let fileNames = dynamic([{_kql(disguised)}]);
+union DeviceProcessEvents, DeviceFileEvents
+| where Timestamp > ago({ago})
+| where FileName in~ (fileNames) and not(FolderPath startswith "C:\\\\Windows\\\\")
+| extend Account = coalesce(AccountName, InitiatingProcessAccountName)
+| project Timestamp, DeviceName, ActionType, FileName, FolderPath, SHA1, SHA256, ProcessCommandLine, Account
+| order by Timestamp desc""")
+    return parts
+
+
+def spl_files(files, earliest):
+    names, disguised = _file_names(files)
+    parts = []
+    if names:
+        # A DLL or script is started by another program, so its name is in the command line (process), not in process_name
+        inside = _spl([f"*{n}*" for n in names])
+        parts.append(f"""
+index=* earliest={earliest} (file_name IN ({_spl(names)}) OR process_name IN ({_spl(names)}) OR process IN ({inside}) OR CommandLine IN ({inside}) OR ImageLoaded IN ({inside}) OR TargetFilename IN ({inside}))
+``` Computers with the file names from the alert, or a command that mentions them (a name proves nothing: check hash and folder) ```
+{SPL_DEST}
+| eval process=coalesce(process, CommandLine), file_path=coalesce(file_path, TargetFilename, ImageLoaded)
+| stats count min(_time) as first_seen max(_time) as last_seen values(process) as process values(file_path) as file_path values(process_path) as process_path values(file_hash) as file_hash by dest
+| convert ctime(first_seen) ctime(last_seen)""")
+    if disguised:
+        parts.append(f"""
+index=* earliest={earliest} process_name IN ({_spl(disguised)}) process_path=* NOT process_path="C:\\\\Windows\\\\*"
+``` Windows program names running from outside the Windows folder ```
+{SPL_DEST}
+| stats count min(_time) as first_seen max(_time) as last_seen values(process) as process by dest process_path
+| convert ctime(first_seen) ctime(last_seen)""")
+    return parts
 
 
 # ---------------------------------------------------------------- Sigma
@@ -284,13 +360,19 @@ def sigma(sel, title="", behaviours=None, level="high"):
 
 # ---------------------------------------------------------------- CSV / defanged
 
+def _cell(v):
+    """Spreadsheets run cells that start with = + - @ as formulas; a leading apostrophe keeps them text."""
+    v = str(v)
+    return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
+
 def to_csv(rows):
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["type", "value", "defanged", "verdict", "score", "basis", "reasons", "role"])
     for r in _clean_rows(rows):
-        w.writerow([r["type"], r["value"], defang(r["value"], r["type"]), r["level"], r.get("score") if r.get("score") is not None else "",
-                    r.get("basis") or "", " | ".join(r.get("reasons") or []), ", ".join(r.get("roles") or [])])
+        w.writerow([r["type"], _cell(r["value"]), _cell(defang(r["value"], r["type"])), r["level"], r.get("score") if r.get("score") is not None else "",
+                    _cell(r.get("basis") or ""), _cell(" | ".join(r.get("reasons") or [])), _cell(", ".join(r.get("roles") or []))])
     return buf.getvalue()
 
 
@@ -320,9 +402,9 @@ STRONG_HOST_KEYS = (r"host_?name|computer_?name|computer|device_?name|endpoint|w
 WEAK_HOST_KEYS = r"host|device|dvc"   # also used for web hosts in proxy / firewall logs: internal names only
 USER_KEYS = (r"user_?name|user\.name|user|account_?name|account|target_?user_?name|subject_?user_?name|"
              r"logon_?user|initiating_?process_?account_?name")
-IP_KEYS = r"internal_?ip|src_?ip|source_?ip|source\.ip|local_?ip|client_?ip|host_?ip|device_?ip|ip_?address"
+IP_KEYS = r"internal_?ip|src_?ip|source_?ip|source\.ip|local_?ip|client_?ip|host[._]?ip|device_?ip|ip_?address"
 TIME_KEYS = (r"@timestamp|timestamp|_time|utc_?time|event_?time|time_?generated|detect(?:ed|ion)_?(?:at|time)|"
-             r"created_?at|alert_?time|first_?seen|time")
+             r"created_?at|created[ _]utc|alert_?time|first_?seen|time")
 INTERNAL_SUFFIXES = (".local", ".internal", ".lan", ".corp", ".home", ".intranet", ".localdomain", ".ad")
 
 
@@ -395,6 +477,8 @@ def clean_asset(asset):
             out["ip"] = str(ipaddress.ip_address(out["ip"]))
         except ValueError:
             out["ip"] = ""
+    if not re.fullmatch(r"[\w.\\@$ '-]*", out["user"]):
+        out["user"] = ""   # quotes or line breaks could change what the hunting query does
     t = parse_time(out["time"])
     out["time"] = t.strftime("%Y-%m-%dT%H:%M:%SZ") if t else ""
     return out
@@ -426,12 +510,13 @@ def kql_asset(asset, lookback="7d"):
     parts = ["\n// ===== Affected host and user (from the alert) ====="]
     if host:
         parts.append(f"""
-// Everything {_short_host(host)} did around the alert: {span}
-{tdef}union DeviceProcessEvents, DeviceNetworkEvents, DeviceFileEvents, DeviceRegistryEvents
+// What {_short_host(host)} did around the alert (programs, files, DLLs, network, registry, logons): {span}
+{tdef}union DeviceProcessEvents, DeviceNetworkEvents, DeviceFileEvents, DeviceRegistryEvents, DeviceImageLoadEvents, DeviceLogonEvents
 | where {window}
-| where DeviceName startswith {_kql([_short_host(host)])}
-| project Timestamp, ActionType, FileName, ProcessCommandLine, RemoteIP, RemoteUrl, FolderPath, RegistryKey,
-          InitiatingProcessFileName, InitiatingProcessCommandLine, AccountName
+| where DeviceName =~ {_kql([_short_host(host)])} or DeviceName startswith {_kql([_short_host(host) + "."])}
+| extend Account = coalesce(AccountName, InitiatingProcessAccountName)
+| project Timestamp, ActionType, FileName, ProcessCommandLine, RemoteIP, RemoteUrl, FolderPath, RegistryKey, RegistryValueName,
+          RegistryValueData, LogonType, InitiatingProcessFileName, InitiatingProcessCommandLine, Account
 | order by Timestamp asc""")
     if user:
         parts.append(f"""
@@ -447,8 +532,8 @@ DeviceLogonEvents
 // Sentinel: firewall view of {ip} around the alert: {span}
 {tdef.replace("Timestamp", "TimeGenerated")}CommonSecurityLog
 | where {window.replace("Timestamp", "TimeGenerated")}
-| where SourceIP == {_kql([ip])}
-| summarize Events = count(), Ports = make_set(DestinationPort, 10), Actions = make_set(DeviceAction, 5) by DestinationIP, DeviceVendor
+| where SourceIP == {_kql([ip])} or DestinationIP == {_kql([ip])}
+| summarize Events = count(), Ports = make_set(DestinationPort, 10), Actions = make_set(DeviceAction, 5) by SourceIP, DestinationIP, DeviceVendor
 | order by Events desc""")
     return parts
 
@@ -467,17 +552,19 @@ def spl_asset(asset, lookback="7d"):
     parts = ["\n``` ===== Affected host and user (from the alert) ===== ```"]
     if host or ip:
         h = _short_host(host)
-        conds = [f'{f}="{h}*"' for f in ("host", "dest", "src", "dvc", "ComputerName")] if host else []
-        conds += [f'{f}="{ip}"' for f in ("src_ip", "src", "dest_ip")] if ip else []
+        conds = [f'{f} IN ("{h}", "{h}.*")' for f in ("host", "dest", "src", "dvc", "ComputerName")] if host else []
+        conds += [f'{f}="{ip}"' for f in ("src_ip", "src", "dest_ip", "dest")] if ip else []
         parts.append(f"""
-``` Everything seen from {h or ip} around the alert: {span} ```
 index=* {window} ({" OR ".join(conds)})
-| table _time sourcetype host src dest user process CommandLine url action
-| sort _time""")
+``` Everything logged about {h or ip} around the alert: {span} ```
+| eval process=coalesce(process, CommandLine), dest_ip=coalesce(dest_ip, dest)
+| table _time sourcetype host src dest_ip dest_port user process file_path query url action
+| sort 0 _time""")
     if user:
         parts.append(f"""
-``` Where else {user} logged on (CIM Authentication fields) ```
 index=* earliest={earliest} (user="{user}" OR user="*\\\\{user}" OR user="{user}@*") (tag=authentication OR EventCode=4624 OR EventCode=4625)
+``` Where else {user} logged on (CIM Authentication fields) ```
+{SPL_DEST}
 | stats count min(_time) as first_seen max(_time) as last_seen values(action) as action values(src) as src by dest
 | convert ctime(first_seen) ctime(last_seen)""")
     return parts
@@ -505,9 +592,20 @@ def _actions(ctx, sel):
         return acts
     techniques = {b.get("technique") for b in ctx.get("behaviours", [])}
     if ctx.get("kind") == "email" and ctx.get("level") in ("MALICIOUS", "SUSPICIOUS"):
-        acts.append("Search for and purge this message from every mailbox (same sender domain / subject: see the KQL / SPL export).")
-        acts.append("Block the sender domain(s) and the link domains at the mail gateway.")
-        acts.append("Check who clicked the links or opened the attachment (UrlClickEvents query); reset credentials for anyone who entered them.")
+        email = ctx.get("email") or {}
+        links, files = bool(sel["urls"]), bool(email.get("attachments"))
+        acts.append("Search for and purge this message from every mailbox (same sender / subject: see the KQL / SPL export).")
+        if email.get("sender_domains") or links:
+            acts.append("Block " + " and ".join(["the sender domain(s)"] * bool(email.get("sender_domains"))
+                                                + ["the link domains"] * links) + " at the mail gateway.")
+        if email.get("sender_addresses"):
+            acts.append("Block the exact free-mail address(es), not the whole mail service: "
+                        + ", ".join(defang(a, "email") for a in email["sender_addresses"][:5]) + ".")
+        if links or files:
+            acts.append("Check who " + " or ".join(["clicked the links (UrlClickEvents query)"] * links + ["opened the attachment"] * files)
+                        + "; reset credentials for anyone who entered them.")
+        else:
+            acts.append("Ask the recipients whether anyone replied or acted on it, for example by sending money or details.")
     if sel["ips"] or sel["domains"]:
         acts.append(f"Block at the firewall / proxy / DNS: {len(sel['ips'])} IP(s), {len(sel['domains'])} domain(s) (lists in the export).")
     if any(sel["hashes"].values()):
@@ -583,12 +681,57 @@ def ticket(ctx):
     counts = {lvl: sum(1 for r in rows if r["level"] == lvl) for lvl in LEVELS}
     lines.append(f"  Totals: {counts['MALICIOUS']} malicious, {counts['SUSPICIOUS']} suspicious, {counts['UNKNOWN']} unknown, "
                  f"{counts['CLEAN']} clean / known infrastructure")
+    if ctx.get("files"):
+        lines += ["", "FILES TO CHECK"]
+        for f in ctx["files"]:
+            lines += [f"  {f.get('path') or f.get('name')}", f"             {f.get('note')}"]
     lines += ["", "RECOMMENDED ACTIONS"] + [f"  {i}. {a}" for i, a in enumerate(_actions({**ctx, "rows": rows}, sel), 1)]
     from .playbooks import ticket_lines
     lines += ticket_lines(ctx.get("playbook"))
     if (ctx.get("notes") or "").strip():
         lines += ["", "ANALYST NOTES", "  " + ctx["notes"].strip().replace("\n", "\n  ")]
     lines += ["", "Generated with OpenSightCTI. Verdicts combine local blocklists, collected threat reports and live lookups."]
+    return "\n".join(lines) + "\n"
+
+
+def _md(v, limit=300):
+    """Text from the alert, made safe for a Markdown file: no links to click, no formatting or HTML of its own."""
+    v = re.sub(r"\s+", " ", str(v or ""))[:limit].strip()
+    v = re.sub(r"(?i)\bhttp(s?)://", r"hxxp\1://", v).replace("](", "] (")
+    return re.sub(r"([*`<])", r"\\\1", v)
+
+
+def playbook_file(ctx):
+    """The checklist as a Markdown file: readable in any text editor, tickable boxes in GitHub, GitLab, Obsidian..."""
+    pb = ctx.get("playbook")
+    if not isinstance(pb, dict) or not isinstance(pb.get("steps"), list):
+        return ""
+    steps = [s for s in pb["steps"] if isinstance(s, dict)][:60]
+    asset = clean_asset(ctx.get("asset"))
+    title = ctx.get("title") or (ctx.get("email") or {}).get("subject") or "Untitled alert"
+    facts = [("Alert", title), ("Tool verdict", ctx.get("level") or "UNKNOWN"),
+             ("Analyst verdict", VERDICTS.get(ctx.get("verdict", "undecided"), VERDICTS["undecided"])),
+             ("Severity", ctx.get("severity")), ("Host", asset["host"]), ("User", asset["user"]),
+             ("Internal IP", asset["ip"]), ("Alert time", asset["time"]), ("Exported", _now())]
+    lines = [f"# Response playbook: {_md(pb.get('title'), 80)}", ""]
+    lines += [f"- **{k}:** {_md(v)}" for k, v in facts if v]
+    lines += ["", f"{sum(1 for s in steps if s.get('done'))} of {len(steps)} steps done."]
+    phase, n = None, 0
+    for s in steps:
+        if s.get("phase") != phase:
+            phase, n = s.get("phase"), n + 1
+            lines += ["", f"## {n}. {_md(phase, 40)}", ""]
+        extra = (" **(do first)**" if s.get("critical") else "") + (" (AI-suggested)" if s.get("ai") else "") \
+            + (" (search below)" if s.get("query") in ("kql", "spl") else "")
+        lines.append(f"- [{'x' if s.get('done') else ' '}] {_md(s.get('text'), 600)}{extra}")
+    if (ctx.get("notes") or "").strip():
+        lines += ["", "## Analyst notes", ""] + [_md(l, 2000) + "  " for l in ctx["notes"].strip().splitlines()]
+    sel = select(ctx.get("rows"), ctx.get("include_unknown"), ctx.get("level"))
+    args = (sel, ctx.get("lookback", "7d"), ctx.get("email") or None, asset)
+    wanted = {s.get("query") for s in steps}
+    for key, name, make in (("kql", "KQL (Defender / Sentinel)", kql), ("spl", "Splunk SPL", spl)):
+        if key in wanted:   # four backquotes around it, because Splunk comments use three
+            lines += ["", f"## Searches: {name}", "", f"````{key}", make(*args, files=ctx.get("files")).strip(), "````"]
     return "\n".join(lines) + "\n"
 
 
@@ -603,8 +746,9 @@ def build_all(ctx):
     asset = clean_asset(ctx.get("asset"))
     return {
         "ticket": ticket(ctx),
-        "kql": kql(sel, ctx.get("lookback", "7d"), email, asset),
-        "spl": spl(sel, ctx.get("lookback", "7d"), email, asset),
+        "playbook": playbook_file(ctx),
+        "kql": kql(sel, ctx.get("lookback", "7d"), email, asset, files=ctx.get("files")),
+        "spl": spl(sel, ctx.get("lookback", "7d"), email, asset, files=ctx.get("files")),
         "sigma": sigma(sel, ctx.get("title") or (email or {}).get("subject") or "", ctx.get("behaviours"),
                        SEVERITY_TO_SIGMA.get(ctx.get("severity"), "high")),
         "csv": to_csv(ctx.get("rows")),

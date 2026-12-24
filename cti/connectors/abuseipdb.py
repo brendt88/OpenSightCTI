@@ -36,7 +36,7 @@ class AbuseIPDBConnector(Connector):
 
         return {
             "available": True,
-            "found": bool(d.get("totalReports")),
+            "found": bool(d.get("totalReports") or d.get("isWhitelisted")),   # "known benign" is an answer too
             "score": d.get("abuseConfidenceScore", 0),
             "total_reports": d.get("totalReports", 0),
             "distinct_reporters": d.get("numDistinctUsers", 0),

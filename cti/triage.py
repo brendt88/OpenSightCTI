@@ -17,7 +17,7 @@ from urllib.parse import urlsplit
 from .db import connect, get_cached_report
 from .decoder import decode
 from .exploits import exploits_for
-from .extract import extract_iocs, defang
+from .extract import extract_iocs, defang, refang_text
 from .feeds import match_many, describe as describe_feed_match
 from .indicators import classify_and_validate_ioc
 from .lookalike import lookalike
@@ -28,6 +28,13 @@ from .vulns import refresh_kev_if_stale, _kev_lookup, get_epss
 MAX_INDICATORS = 300
 POPULAR_URL_RANK = 1_000   # a URL on a top-1,000 site (not a free-hosting platform, not a file download) is noise
 RISKY_DOWNLOAD = re.compile(r"(?i)\.(exe|dll|scr|msi|ps1|bat|cmd|vbs|js|hta|lnk|iso|img|zip|rar|7z|jar|apk|docm|xlsm|one)$")
+# Well-known sites get a section of their own instead of a verdict row. Attackers do use these sites, so a link stays
+# an indicator when it downloads a file, sends the visitor on to another address, or is used by a command.
+REPO_SITES = {"github.com", "gitlab.com", "bitbucket.org"}
+REPO_PAGE = re.compile(r"(?i)^/[\w.-]+(?:/[\w.-]+(?:/(?:tree|issues|pulls?|wiki|commits?|discussions|security)(?:/[^?#]*)?)?)?/?$")
+COMMAND_BEFORE = re.compile(r"(?i)\b(?:download(?:string|file|data)|invoke-(?:webrequest|restmethod|expression)|iwr|irm|iex|curl|wget|"
+                            r"bitsadmin|start-bitstransfer|certutil|mshta|regsvr32|rundll32|msiexec|powershell|pwsh|cmd|wscript|"
+                            r"cscript|git\s+clone|command_?line|openurl|winhttp|xmlhttp)\b")
 LEVEL_RANK = {"MALICIOUS": 0, "SUSPICIOUS": 1, "UNKNOWN": 2, "CLEAN": 3}
 ASSESSED_BAD = {"MALICIOUS", "SUSPICIOUS"}
 TYPE_LABELS = {"ip": "IP", "domain": "Domain", "url": "URL", "hash": "Hash"}
@@ -290,6 +297,37 @@ def row_for(ioc_type, value, *, report=None, listed=None, memory=None, count=1, 
     }
 
 
+def _used_by_command(value, text):
+    """True when a download or run command stands shortly before the value, on the same line."""
+    at = text.find(value)
+    for _ in range(20):
+        if at < 0:
+            return False
+        if COMMAND_BEFORE.search(text[max(0, at - 200):at].rsplit("\n", 1)[-1]):
+            return True
+        at = text.find(value, at + 1)
+    return True   # repeated very often: worth a look
+
+
+def well_known(row, listed=None, memory=None):
+    """What to say about a well-known site or service, or None when the row must stay an indicator."""
+    memory = memory or {}
+    if listed or row["victim"] or row["level"] in ASSESSED_BAD:
+        return None
+    if row["type"] != "url":
+        return row["reasons"][0] if row["noise"] else None
+    parts = urlsplit(row["value"])
+    host, rest = (parts.hostname or "").lower(), (parts.query + parts.fragment).lower()
+    if RISKY_DOWNLOAD.search(parts.path) or "http" in rest or "://" in parts.path or "%3a%2f" in parts.path.lower():
+        return None
+    if host.removeprefix("www.") in REPO_SITES:
+        if memory.get("report") or memory.get("assessed_bad") or rest or not REPO_PAGE.match(parts.path):
+            return None
+        return "A project page, not a file download. Anyone can publish there, so check that you expect this project"
+    popular = [label for kind, label in row["tags"] if kind == "ok"]
+    return f"A page on one of the world's most visited sites ({popular[0]})" if row["noise"] and popular else None
+
+
 def _cve_rows(items):
     cves = [i.value.upper() for i in items]
     if not cves:
@@ -348,7 +386,8 @@ def triage(text: str, ignore_domains=()) -> dict:
     listed = match_many(pairs)
     memory = _memory(pairs)
 
-    rows = []
+    rows, known = [], []
+    refanged = refang_text(text)[0].lower() if items else ""
     for i in items:
         t, clean, _ = classify_and_validate_ioc(i.value)
         report = get_cached_report(f"{t}:{clean}") if t else None
@@ -356,9 +395,13 @@ def triage(text: str, ignore_domains=()) -> dict:
                       noise=noise_for(i.type, i.value, ignore),
                       memory=memory.get((i.type, i.value)), count=i.count, defanged=defang(i.value, i.type))
         row["hidden"] = hidden(i)
-        rows.append(row)
+        row["about"] = None if row["hidden"] or _used_by_command(i.value.lower(), refanged) else \
+            well_known(row, listed.get((i.type, i.value)), memory.get((i.type, i.value)))
+        (known if row["about"] else rows).append(row)
     rows.sort(key=lambda r: r["rank"])
     cve_rows, errors = _cve_rows(cve_items)
+    if result.truncated:
+        errors.append("Very long text: only the first 500,000 characters were checked")
 
     counts = {lvl: sum(1 for r in rows if r["level"] == lvl) for lvl in LEVEL_RANK}
     high = [b for b in dec["behaviours"] if b["severity"] == "high"]
@@ -374,17 +417,21 @@ def triage(text: str, ignore_domains=()) -> dict:
         headline = ("SUSPICIOUS", behaviour_text)
     elif rows and counts["CLEAN"] == len(rows):
         headline = ("CLEAN", "Every indicator was fully looked up and looks clean")
+    elif known and not rows:
+        headline = ("CLEAN" if all(r["level"] == "CLEAN" for r in known) else "UNKNOWN",
+                    "Only well-known sites were found: check that you expect them" + (" (CVEs listed below)" if cve_rows else ""))
     elif rows:
         headline = ("UNKNOWN", "Nothing known-bad in local intelligence: enrich the unknown indicators before closing")
+    elif n:
+        headline = ("UNKNOWN", f"No public indicators to check, but the commands show {n} suspicious behaviour{'s' if n > 1 else ''}: read them before closing")
     else:
         headline = ("UNKNOWN", "No public indicators found in the text" + (" (CVEs listed below)" if cve_rows else ""))
     internal = sum(1 for f in filtered if f["reason"].startswith(("Internal", "Private")))
     return {
-        "rows": rows, "cves": cve_rows, "counts": counts, "headline": headline,
+        "rows": rows, "known": known, "cves": cve_rows, "counts": counts, "headline": headline,
         "unknown": sum(1 for r in rows if not r["enriched"] and r["level"] == "UNKNOWN"),
         "not_enriched": sum(1 for r in rows if not r["enriched"]),
         "victims": sum(1 for r in rows if r["victim"]),
-        "noise": sum(1 for r in rows if r["noise"]),
         "suppressed": len(filtered), "filtered": filtered, "internal": internal,
         "truncated": len(lookupable) - len(empty) > MAX_INDICATORS,
         "chars": len(text), "errors": errors,
@@ -396,6 +443,8 @@ def live_row(ioc_type: str, value: str, report: dict, own_domains=()) -> dict:
     """Re-build one row after a live lookup, keeping the local context (blocklists, sightings).
     Also checks the domain's registration date (RDAP), which the first pass only reads from cache."""
     pair = (ioc_type, value)
-    return row_for(ioc_type, value, report=report, listed=match_many([pair]).get(pair),
-                   memory=_memory([pair]).get(pair), defanged=defang(value, ioc_type),
-                   noise=noise_for(ioc_type, value, own_domains, network=True))
+    listed, memory = match_many([pair]).get(pair), _memory([pair]).get(pair)
+    row = row_for(ioc_type, value, report=report, listed=listed, memory=memory, defanged=defang(value, ioc_type),
+                  noise=noise_for(ioc_type, value, own_domains, network=True))
+    row["about"] = well_known(row, listed, memory)
+    return row

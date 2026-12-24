@@ -19,7 +19,7 @@ All of it runs in one local web app, with no paid subscriptions.
 |---|---|---|
 | Input | an alert, a log excerpt, an encoded command, a suspicious email | an indicator, a CVE, a topic |
 | Output | verdicts, decoded behaviour, ticket, hunting queries, playbook | risk score, sightings, CVE intelligence, collected reports |
-| Pages | Alert Triage · Email Analyser · Decoder | Quick Lookup · CVE · Library · Bulk Extract · AI Report |
+| Pages | Alert Triage · Email Analyser · Decoder | Dashboard · Quick Lookup · CVE · Library · Bulk Extract · AI Report |
 
 Both modes read the same database, so an IP seen in a Telegram post last week or a ThreatFox export this morning is
 already known when it turns up in an alert.
@@ -44,11 +44,12 @@ saved data is, and an old "clean" result is never presented as a current one in 
 
 | | |
 |---|---|
-| 🚨 **Alert Triage** | Paste any alert (EDR JSON, firewall log, ticket text): every indicator is extracted and given a verdict instantly from local intelligence, worst first, with the reason in plain words. **Enrich** sends only the unknowns to live sources, one click at a time, within the VirusTotal quota |
+| 🚨 **Alert Triage** | Paste any alert (EDR JSON, firewall log, ticket text): every indicator is extracted and given a verdict instantly from local intelligence, worst first, with the reason in plain words. Text that is not an alert gets no playbook. **Enrich** sends only the unknowns to live sources, one click at a time, within the VirusTotal quota |
 | 🔓 **Decoder** | Unpacks PowerShell `-EncodedCommand`, Base64, gzip/deflate, UTF-16, hex, URL encoding, string concatenation and escape tricks, up to 6 layers deep. Hidden URLs are triaged too, and 17 attacker behaviours are mapped to ATT&CK, each with a click-to-jump link to the evidence |
 | 📧 **Email Analyser** | Paste headers or upload a `.eml`: SPF / DKIM / DMARC / compauth with alignment, delivery path and originating IP, look-alike and brand-impersonation checks, Reply-To mismatches, link-text vs real destination, risky attachments (hashed, never opened), domain age via RDAP |
 | 🔇 **"Is this noise?" checks** | Cloud, CDN, VPN and hosting ranges (AWS, Google, Microsoft 365, Cloudflare, Fastly, Oracle, GitHub, DigitalOcean, X4BNet), Tranco top-site ranking, free-hosting platforms and domain age turn "unknown" into "known infrastructure" or "registered 3 days ago" |
 | 🎫 **Ticket & exports** | One click builds a ticket (verdicts, behaviour, affected asset, recommended actions, your notes) plus **KQL** (Defender XDR / Sentinel), **SPL** (Splunk CIM), **Sigma**, CSV and a defanged list. Includes "what did this host / user do around the alert" queries, filled in from the alert |
+| 📄 **Export any result** | Every results page (both modes) has an **Export** button: a clean PDF or a Markdown file, with links and addresses defanged and an option to leave out internal details. Made on your computer, nothing is stored |
 | 📋 **Response playbooks** | The best-fitting checklist (malware / C2, phishing, malicious script, account compromise, false positive) is chosen from the evidence and filled with the case's host, user and indicators, with decision points and links straight to the matching hunt query. Ticked steps go into the ticket. Playbooks are plain JSON files: add one without touching code |
 | ✍️ **Optional AI assist** | "Draft with Gemini" writes the ticket narrative; "Suggest extra steps" adds case-specific playbook steps, each quoting the evidence it is based on. Both preview exactly what would be sent, mask personal and organisation data first, and flag anything the model says that is not in the evidence |
 
@@ -56,6 +57,7 @@ saved data is, and an old "clean" result is never presented as a current one in 
 
 | | |
 |---|---|
+| 📊 **Dashboard** | What is new in the sources you follow: latest items, CVEs being discussed, indicators reported by several sources, your own topics. You choose the panels and sources, and drag or resize the panels |
 | 🔎 **Quick Lookup** | IP, domain, URL, hash or CVE → enriched in parallel across VirusTotal, AlienVault OTX, Shodan InternetDB, abuse.ch (ThreatFox / URLhaus / MalwareBazaar), AbuseIPDB, GreyNoise, urlscan.io and local blocklists |
 | 🧮 **Explainable risk score** | 0-100 score where every point is itemised by source and reason, with confidence and "context only" (0-point) factors kept separate from evidence of maliciousness |
 | 🧠 **Platform memory** | Every source that has ever reported an indicator is recorded as a *sighting*: reports, mentions, verdicts and **claimed targets** (victims named by hacktivist channels, deliberately scored 0) |
@@ -104,7 +106,7 @@ All free. Keys are optional; anything without a key is skipped and the rest keep
 | AbuseIPDB | free key | abuse reports and confidence |
 | GreyNoise Community | free key | internet scanner vs targeted activity |
 | urlscan.io | free key | existing scans of URLs/domains |
-| IANA RDAP | none | domain registration date (look-alike and "brand-new domain" checks) |
+| RDAP (the registries) | none | domain registration date (look-alike and "brand-new domain" checks), and the owner of an address when WHOIS has no answer |
 | NVD · CISA KEV · FIRST EPSS | none | CVE severity, exploitation, likelihood |
 
 ### Background collection (runs while the app is open)
@@ -164,7 +166,10 @@ sources are flagged in the UI and never removed automatically.
 - **SSRF-safe fetching.** User-supplied feed URLs are fetched with every redirect hop re-checked to resolve only to public addresses, plus size caps and timeouts.
 - **Safe XML parsing** (no entity resolution, no network access).
 - **Quota protection.** VirusTotal and Gemini are only called on an explicit click; cached results (24 h) and `GET` links never spend quota.
-- **Local by default.** The server binds to `127.0.0.1`.
+- **Local by default.** The server binds to `127.0.0.1` and only answers to `localhost` / `127.0.0.1`.
+- **Other websites cannot drive it.** Requests that change something are refused unless they come from the app's own pages, and a content security policy stops pages loading from, or sending to, other sites.
+- **Hostile input is expected.** Pastes, uploads and decoded layers have size limits (including against "zip bombs"), malformed input gets a message instead of a crash, and CSV exports cannot run as spreadsheet formulas. Only `.eml` files can be uploaded.
+- **Broken downloads do not weaken detection.** A blocklist that suddenly loses over 90% of its entries is rejected and the previous copy stays.
 - **Read-only collection.** Public sources only: no accounts on Telegram, no leaked-data downloads.
 
 > **Note on the free Gemini tier:** Google may use data sent with free API keys to improve its products. Use sample
@@ -224,7 +229,8 @@ urlscan.io, Google AI Studio (Gemini), a GitHub fine-grained token (public repos
 | **Alert Triage** *(SOC)* | Paste an alert. Read the headline, enrich the unknowns, follow the playbook, then **Build ticket & exports**. |
 | **Email Analyser** *(SOC)* | Paste full headers or upload a `.eml`. Read the red flags, check who clicked with the generated query. |
 | **Decoder** *(SOC)* | Paste an obfuscated command to see every layer and what it does; send the result to triage. |
-| **Quick Lookup** | Triage one indicator. Read the risk breakdown, then the Sightings tab. Press `/` anywhere to search. |
+| **Dashboard** | Start here in Threat Intel. Drag a panel by its title to move it, or by its bottom-right corner to resize it. Press **Customise** to pick the panels, the sources to follow, topics and period. Uses saved data only, so it works offline. |
+| **Quick Lookup** | Triage one indicator. Read *Why this score*, then the Sightings tab. The start screen lists your last 24 hours of lookups. Press `/` to jump to the search box. |
 | **AI Report** | Turn a looked-up indicator into a SOC-triage or CTI draft. Always review before sending. |
 | **Bulk Extract** | Paste a report or alert; export the clean IOC list (Copy / CSV). Pasted text is not stored. |
 | **Library** | Search collected intel: words, `"exact phrase"`, `OR` / `NOT`, or paste an indicator. Click a title to preview. |
@@ -242,6 +248,7 @@ app.py                  Flask routes and page assembly
 cti/
   config.py             settings, rate limits (keys come from .env)
   net.py                rate-limited HTTP, SSRF-safe fetching, secret redaction
+  webguard.py           cross-site, host-name and size checks for every page; cleans posted JSON
   connectivity.py       online / offline switch, connection-trouble check, missing-key hints
   db.py                 SQLite schema, observables & sightings
   extract.py            IOC extraction + false-positive filtering
@@ -260,11 +267,12 @@ cti/
   emailcheck.py         email header / authentication / link / attachment analysis
   noise.py lookalike.py known-infrastructure ranges, popular sites, domain age, look-alike detection
   export.py             ticket, KQL / SPL / Sigma / CSV, affected host & user hunts
+  pagereport.py         the Export button: cleans a result page and writes the Markdown / PDF content
   playbooks.py          playbook selection and filling
   soc_draft.py          optional Gemini draft / suggestions: masking, preview, grounding checks
 playbooks/              response playbooks as JSON (one file per incident type)
 samples/                safe sample alerts and emails to try SOC mode
-templates/  static/     UI (dark slate design system, left rail, omni-search, inspector drawer)
+templates/  static/     UI (charcoal design system, left rail, omni-search, inspector drawer)
 ```
 
 ---
@@ -275,7 +283,7 @@ templates/  static/     UI (dark slate design system, left rail, omni-search, in
 - [x] Collection framework: blocklists, exploit datasets, RSS, GitHub, Telegram, Bluesky
 - [x] Library, CVE intelligence, Bulk Extract, AI drafts
 - [x] **SOC mode:** alert triage, decoder, email analyser, noise checks
-- [x] **Exports:** ticket, KQL, SPL, Sigma, CSV, defanged lists
+- [x] **Exports:** ticket, KQL, SPL, Sigma, CSV, defanged lists, and any result page as PDF or Markdown
 - [x] **Response playbooks** with optional, evidence-checked AI suggestions
 - [x] **Online / offline switch** with data-age and missing-key hints
 - [x] **Guided tours** for first-time users, on every main page

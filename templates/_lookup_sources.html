@@ -1,0 +1,21 @@
+{# TRIAL DESIGN (static/css/trial.css): what each source said, grouped by answer. Hover a name for the details. #}
+{% set asked = [] %}
+{% for s in report.source_status if s.state != 'na' and not (report.stale and s.name == 'blocklists') %}{% set _ = asked.append(s) %}{% endfor %}
+{% set ok = asked | selectattr('state', 'equalto', 'ok') | list %}
+{% set why = {'limited': 'rate limited', 'error': 'error', 'offline': 'offline'} %}
+<dl class="coverage-bar source-groups" aria-label="Source coverage">
+    {% for title, tone, items in [
+        ('Malicious', 'text-danger', ok | selectattr('verdict', 'equalto', 'MALICIOUS') | list),
+        ('Suspicious', 'text-warn', ok | selectattr('verdict', 'equalto', 'SUSPICIOUS') | list),
+        ('Clean', 'text-ok', ok | selectattr('verdict', 'equalto', 'CLEAN') | list),
+        ('Details only', '', ok | rejectattr('verdict', 'in', ['MALICIOUS', 'SUSPICIOUS', 'CLEAN']) | list),
+        ('No record', '', asked | selectattr('state', 'equalto', 'no_data') | list),
+        ('No answer', 'text-warn', asked | selectattr('state', 'in', ['limited', 'error', 'offline']) | list),
+        ('No key set', '', asked | selectattr('state', 'equalto', 'skipped') | list)] if items %}
+        <div>
+            <dt class="{{ tone }}">{{ title }}</dt>
+            <dd>{% for s in items %}<span title="{{ s.label }}: {{ s.detail }}">{{ s.label }}{% if s.state in why %} ({{ why[s.state] }}){% endif %}</span>{% if not loop.last %}, {% endif %}{% endfor %}</dd>
+        </div>
+    {% endfor %}
+</dl>
+{% if report.stale %}<p class="score-note">Live answers are from {{ report.cached_time[:10] }}.</p>{% endif %}

@@ -1,11 +1,11 @@
 {% extends "_layout.html" %}
 
-{% from "_source_badge.html" import source_badge, SOURCE_KINDS %}
+{% from "_source_badge.html" import source_badge, source_icon, SOURCE_KINDS %}
 
 {% block title %}Library · OpenSightCTI{% endblock %}
 
 {% macro page_link(p, text) -%}
-    <a class="btn-secondary" href="/library?q={{ q | urlencode }}&source={{ source | urlencode }}&lang={{ lang | urlencode }}{% if iocs_only %}&iocs=1{% endif %}&page={{ p }}">{{ text }}</a>
+    <a class="btn-secondary page-link" href="/library?q={{ q | urlencode }}&source={{ source | urlencode }}&lang={{ lang | urlencode }}{% if iocs_only %}&iocs=1{% endif %}{% if partial %}&partial=1{% endif %}&page={{ p }}">{{ text }}</a>
 {%- endmacro %}
 
 {% block content %}
@@ -18,71 +18,65 @@
                            aria-label="Search">
                 </div>
                 {% if source %}<input type="hidden" name="source" value="{{ source }}">{% endif %}
-                <label class="collector-desc check-label" title="Hide posts in other languages (mostly Bluesky and Telegram)"><input type="checkbox" name="lang" value="en" {% if lang == 'en' %}checked{% endif %}> English only</label>
-                <label class="collector-desc check-label"><input type="checkbox" name="iocs" value="1" {% if iocs_only %}checked{% endif %}> with indicators</label>
                 <button type="submit" class="btn-primary">Search</button>
             </div>
+            <div class="search-options">
+                <label class="check-label" title="Hide posts in other languages (mostly Bluesky and Telegram)"><input type="checkbox" name="lang" value="en" {% if lang == 'en' %}checked{% endif %}>English only</label>
+                <label class="check-label" title="Only articles that contain an IP, domain, link, hash or CVE"><input type="checkbox" name="iocs" value="1" {% if iocs_only %}checked{% endif %}>With indicators</label>
+                <label class="check-label" title="Off: isc finds only the word ISC. On: it also finds misconfiguration and Cisco"><input type="checkbox" name="partial" value="1" {% if partial %}checked{% endif %}>Match parts of words</label>
+            </div>
         </form>
-        <div class="query-hint">
-            Everything here was collected by the platform (manage the list on <a class="related-link" href="/sources">Sources</a>).
-            Searching for an indicator also finds articles where the author defanged it (1.2.3[.]4).
-            Click a source's name in the results to see only that source.
-        </div>
     </section>
 
     <main class="workbench-card">
+        {% if info.mode == 'indicator' or info.error %}
         <div class="workbench-header">
             <div>
-                <div class="ioc-eyebrow">
-                    {% if info.mode == 'indicator' %}Items mentioning {{ info.ioc.type }}
-                    {% elif info.mode == 'text' %}Search results
-                    {% else %}Latest collected{% endif %}
-                </div>
-                <div class="ioc-title" style="font-family: var(--font-sans);">
-                    {% if info.mode == 'indicator' %}<span class="sync-value-mono">{{ info.ioc.value }}</span> · {% endif %}{{ "{:,}".format(total) }} result{{ '' if total == 1 else 's' }}
-                </div>
+                {% if info.mode == 'indicator' %}<div class="ioc-title" style="margin: 0;">{{ info.ioc.value }}</div>{% endif %}
                 {% if info.error %}<div class="text-warn collector-desc">{{ info.error }}</div>{% endif %}
             </div>
             {% if info.mode == 'indicator' %}
                 <div class="header-actions">
-                    <a class="btn-secondary" href="/?ioc={{ info.ioc.value | urlencode }}">Look up {{ info.ioc.type }} →</a>
+                    <a class="btn-secondary" href="/?ioc={{ info.ioc.value | urlencode }}">Look up this {{ {'ip': 'IP', 'url': 'link', 'hash': 'file hash', 'cve': 'CVE'}.get(info.ioc.type, info.ioc.type) }}</a>
                 </div>
             {% endif %}
         </div>
+        {% endif %}
 
         <section class="card-section">
+            <h2 class="section-heading">{{ 'Mentions' if info.mode == 'indicator' else 'Search results' if q else 'Latest articles and posts' }}</h2>
             {% set kind_now = source.split(':')[0] if source else '' %}
             {% if info.kinds or source %}
                 <nav class="kind-filter" aria-label="Filter by where it is from">
-                    {% set base = '/library?q=' ~ (q | urlencode) ~ '&lang=' ~ (lang | urlencode) ~ ('&iocs=1' if iocs_only else '') %}
+                    {% set base = '/library?q=' ~ (q | urlencode) ~ '&lang=' ~ (lang | urlencode) ~ ('&iocs=1' if iocs_only else '') ~ ('&partial=1' if partial else '') %}
                     <a href="{{ base }}" {% if not source %}aria-current="true"{% endif %}>All {{ "{:,}".format(info.kinds.values() | sum) }}</a>
                     {% for kind, kind_label in SOURCE_KINDS.items() if info.kinds.get(kind) or kind == kind_now %}
-                        <a href="{{ base }}&source={{ kind }}:*" class="src-{{ kind }}" {% if kind_now == kind %}aria-current="true"{% endif %}>{{ kind_label }} {{ "{:,}".format(info.kinds.get(kind, 0)) }}</a>
+                        <a href="{{ base }}&source={{ kind }}:*" {% if kind_now == kind %}aria-current="true"{% endif %}>{{ source_icon(kind) }}{{ kind_label }} {{ "{:,}".format(info.kinds.get(kind, 0)) }}</a>
                     {% endfor %}
                     {% if source and not source.endswith(':*') %}
-                        <a href="{{ base }}&source={{ kind_now }}:*" class="kind-one" title="Stop showing only this source">Only {{ labels.get(source, source) }} ✕</a>
+                        <a href="{{ base }}&source={{ kind_now }}:*" class="kind-one" aria-current="true" title="Show every source of this kind again">Only {{ labels.get(source, source) }} ×</a>
                     {% endif %}
                 </nav>
             {% endif %}
             {% for r in rows %}
                 <article class="doc-row">
                     <div class="doc-head">
-                        <a class="doc-title" href="/library/{{ r.id }}" data-inspect="{{ labels.get(r.source, r.source) }}" title="Preview (Ctrl+click: open full page)">{{ r.title or '(untitled)' }}</a>
+                        <a class="doc-title" href="/library/{{ r.id }}" data-inspect="{{ labels.get(r.source, r.source) }}" title="Preview (Ctrl+click: open full page)">{% for text, hit in r.title_parts %}{% if hit %}<mark>{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}</a>
                         {% if r.url %}<a class="related-link" href="{{ r.url }}" target="_blank" rel="noopener noreferrer" title="Open the original">↗</a>{% endif %}
                     </div>
                     <div class="doc-meta">
                         {{ source_badge(r.source) }}
-                        <a class="sync-value-mono" href="/library?q={{ q | urlencode }}&source={{ r.source | urlencode }}&lang={{ lang | urlencode }}{% if iocs_only %}&iocs=1{% endif %}" title="Show only this source">{{ labels.get(r.source, r.source) }}</a>
-                        <span class="text-muted">· {{ (r.published_at or '')[:10] or (r.fetched_at | utc) }}</span>
-                        {% if r.author and not r.source.startswith(('telegram:', 'bluesky:')) %}<span class="text-muted">· {{ r.author }}</span>{% endif %}
-                        {% if r.language and r.language not in ('en', 'und') %}<span class="tag tag-warn" title="Detected language">{{ lang_names.get(r.language, r.language) }}</span>{% endif %}
-                        {% if r.extra.views %}<span class="text-muted">· {{ r.extra.views }} views</span>{% endif %}
-                        {% if r.extra.found_by and r.extra.found_by.startswith('search:') %}<span class="text-muted">· found by search “{{ r.extra.found_by[7:] }}”</span>{% endif %}
-                        {% if r.extra.likes %}<span class="text-muted">· {{ r.extra.likes }} likes</span>{% endif %}
-                        {% if r.extra.forwarded_name %}<span class="text-muted">· forwarded from {{ r.extra.forwarded_name }}</span>{% endif %}
-                        {% if r.extra.role == 'targets' and r.extra.ioc_total %}<span class="tag tag-info" title="This channel names victims: its indicators are recorded as claimed targets, not threats">victim claims</span>{% endif %}
-                        {% for key, label in [('hash','hashes'),('ip','IPs'),('domain','domains'),('url','URLs'),('cve','CVEs')] %}
-                            {% if r.extra.iocs and r.extra.iocs.get(key) %}<span class="tag">{{ r.extra.iocs[key] }} {{ label }}</span>{% endif %}
+                        <a href="/library?q={{ q | urlencode }}&source={{ r.source | urlencode }}&lang={{ lang | urlencode }}{% if iocs_only %}&iocs=1{% endif %}{% if partial %}&partial=1{% endif %}" title="Show only this source">{{ labels.get(r.source, r.source) }}</a>
+                        <span class="text-muted">{{ (r.published_at or '')[:10] or (r.fetched_at | utc) }}</span>
+                        {% if r.author and not r.source.startswith(('telegram:', 'bluesky:')) %}<span class="text-muted">{{ r.author }}</span>{% endif %}
+                        {% if r.language and r.language not in ('en', 'und') %}<span class="tag" title="Detected language">{{ lang_names.get(r.language, r.language) }}</span>{% endif %}
+                        {% if r.extra.views %}<span class="text-muted">{{ r.extra.views }} view{{ '' if r.extra.views | string == '1' else 's' }}</span>{% endif %}
+                        {% if r.extra.found_by and r.extra.found_by.startswith('search:') %}<span class="text-muted">found by search “{{ r.extra.found_by[7:] }}”</span>{% endif %}
+                        {% if r.extra.likes %}<span class="text-muted">{{ r.extra.likes }} like{{ '' if r.extra.likes == 1 else 's' }}</span>{% endif %}
+                        {% if r.extra.forwarded_name %}<span class="text-muted">forwarded from {{ r.extra.forwarded_name }}</span>{% endif %}
+                        {% if r.extra.role == 'targets' and r.extra.ioc_total %}<span class="tag" title="This channel names victims: its indicators are recorded as claimed targets, not threats">victim claims</span>{% endif %}
+                        {% for key, label in [('hash','hash'),('ip','IP'),('domain','domain'),('url','URL'),('cve','CVE')] %}
+                            {% if r.extra.iocs and r.extra.iocs.get(key) %}<span class="tag">{{ r.extra.iocs[key] }} {{ label }}{{ '' if r.extra.iocs[key] == 1 else ('es' if key == 'hash' else 's') }}</span>{% endif %}
                         {% endfor %}
                         {% if r.extra.listed %}<span class="tag tag-danger" title="Indicators that were on a blocklist feed when the article was collected">{{ r.extra.listed }} on blocklists</span>{% endif %}
                     </div>
@@ -90,7 +84,7 @@
                 </article>
             {% else %}
                 <p class="query-hint" style="margin: 0;">
-                    {% if q or source or iocs_only %}Nothing matched.
+                    {% if q or source or iocs_only %}Nothing matched.{% if q and not partial and info.mode == 'text' %} Whole words only: tick “Match parts of words” to also look inside longer words.{% endif %}
                     {% else %}Nothing collected yet. Feeds are checked a few seconds after the app starts, or press “Check all feeds now” on <a class="related-link" href="/sources">Sources</a>.{% endif %}
                 </p>
             {% endfor %}

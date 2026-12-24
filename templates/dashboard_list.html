@@ -1,0 +1,126 @@
+{% extends "_layout.html" %}
+{# "See all" for the dashboard panels: indicators in several sources, CVEs, newest exploited CVEs, topics #}
+{% from "_source_badge.html" import source_badge, source_icon %}
+
+{% block title %}{{ title }} · OpenSightCTI{% endblock %}
+
+{% macro link(type=ioc_type, t=topic) -%}
+    /dashboard/{{ panel }}?days={{ cfg.days }}{% if type %}&type={{ type }}{% endif %}{% if t %}&topic={{ t | urlencode }}{% endif %}
+{%- endmacro %}
+
+{# The sources that named it. Each one opens the article it was found in #}
+{% macro seen_by(r) -%}
+    {% for s in r.seen_by[:6] %}<a class="related-link" {% if s.doc %}href="/library/{{ s.doc }}" data-inspect="{{ labels.get(s.source, s.source) }}" title="Open the article, {{ s.day }}"{% else %}href="/library?source={{ s.source | urlencode }}"{% endif %}>{{ source_icon(s.source.split(':')[0]) }}{{ labels.get(s.source, s.source) }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+    {%- if r.seen_by | length > 6 %} <a class="related-link" href="/library?q={{ r.value | urlencode }}">and {{ r.seen_by | length - 6 }} more</a>{% endif %}
+{%- endmacro %}
+
+{% block content %}
+    <main class="workbench-card">
+        <div class="workbench-header">
+            <div>
+                <div class="ioc-title doc-page-title">{{ title }}</div>
+                <div class="collector-desc">
+                    {%- if panel == 'kev' %}CISA lists {{ "{:,}".format(total) }} CVEs that are being used in real attacks. These are the newest {{ rows | length }}.
+                    {%- else %}{{ "{:,}".format(total) }}{{ '+' if total >= max_found and panel != 'topics' }} {{ {'shared': 'reported by two or more of', 'cves': 'named in', 'topics': 'new items that contain “' ~ topic ~ '” in'}[panel] }}
+                    {% if cfg.sources %}the {{ cfg.sources | length }} source{{ '' if cfg.sources | length == 1 else 's' }} you follow{% else %}your sources{% endif %}, last {{ periods[cfg.days] }}{% if panel == 'topics' and cfg.english %}, English only{% endif %}.
+                    {%- if total > rows | length %} Showing the first {{ rows | length }}.{% endif %}{% endif -%}
+                </div>
+            </div>
+            <div class="header-actions">
+                {% if panel != 'kev' %}
+                {# A setting, so a dropdown; ovals are only for picking a type or a topic #}
+                <form method="GET" action="/dashboard/{{ panel }}" class="list-period">
+                    {% if ioc_type %}<input type="hidden" name="type" value="{{ ioc_type }}">{% endif %}
+                    {% if topic %}<input type="hidden" name="topic" value="{{ topic }}">{% endif %}
+                    <label>Period <select name="days" onchange="this.form.submit()">{% for d, label in periods.items() %}<option value="{{ d }}" {% if d == cfg.days %}selected{% endif %}>Last {{ label }}</option>{% endfor %}</select></label>
+                </form>
+                {% endif %}
+                {% if export %}
+                <button type="button" class="btn-secondary" onclick="copyList(this)">{{ 'Copy defanged' if panel == 'shared' else 'Copy list' }}</button>
+                <button type="button" class="btn-secondary" onclick="downloadList()">Download CSV</button>
+                {% endif %}
+            </div>
+        </div>
+
+        <section class="card-section">
+            {% if panel == 'shared' %}
+            <nav class="kind-filter" aria-label="Type">
+                {% for t, label in [('', 'All types'), ('ip', 'IPs'), ('domain', 'Domains'), ('url', 'URLs'), ('hash', 'Hashes')] %}<a href="{{ link(type=t) }}" {% if t == ioc_type %}aria-current="true"{% endif %}>{{ label }}</a>{% endfor %}
+            </nav>
+            {% elif panel == 'topics' and counts %}
+            <nav class="kind-filter" aria-label="Topic">
+                {% for t, n in counts %}<a href="{{ link(t=t) }}" {% if t == topic %}aria-current="true"{% endif %}>{{ t }} <span class="chip-count">{{ n }}</span></a>{% endfor %}
+            </nav>
+            {% endif %}
+
+            {% if not rows %}
+                <p class="query-hint">{% if panel == 'topics' and not topic %}You have no topics yet. Add some under <a class="related-link" href="/dashboard?edit=topics">Customise</a>.{% elif panel == 'kev' %}The CISA list has not been downloaded yet. It loads by itself while the app is online.{% else %}Nothing in this period. Try a longer one.{% endif %}</p>
+            {% elif panel == 'topics' %}
+                {% for r in rows %}
+                    <article class="doc-row">
+                        <a class="doc-title" href="/library/{{ r.id }}" data-inspect="{{ labels.get(r.source, r.source) }}">{% for text, hit in r.title_parts %}{% if hit %}<mark>{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}</a>
+                        <div class="doc-meta">{{ source_badge(r.source) }}<a href="/library?source={{ r.source | urlencode }}">{{ labels.get(r.source, r.source) }}</a><span class="text-muted">{{ r.at | ago }}</span></div>
+                        <div class="doc-snippet">{% for text, hit in r.snippet %}{% if hit %}<mark>{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}</div>
+                    </article>
+                {% endfor %}
+            {% else %}
+            <div class="table-wrap">
+                <table class="list-table list-{{ panel }}">
+                    {% if panel == 'shared' %}
+                    <thead><tr><th>Indicator</th><th>Type</th><th>Reported by</th><th>Blocklists</th><th>Last seen</th><th></th></tr></thead>
+                    <tbody>{% for r in rows %}
+                        <tr><td class="sync-value-mono">{{ r.defanged }}</td><td>{{ {'ip': 'IP', 'url': 'URL', 'hash': 'File hash', 'domain': 'Domain'}[r.type] }}</td>
+                            <td><strong>{{ r.sources }}</strong> {{ seen_by(r) }}</td>
+                            <td>{% for m in r.listed %}<span class="tag {{ 'tag-danger' if m.verdict == 'MALICIOUS' else 'tag-warn' }}" title="{{ m.text }}">{{ m.label | replace(' (local copy)', '') }}</span>{% if not loop.last %}, {% endif %}{% else %}<span class="text-muted">—</span>{% endfor %}</td>
+                            <td class="nowrap">{{ r.seen_by[0].day if r.seen_by }}</td>
+                            <td><a class="btn-secondary" href="/?ioc={{ r.value | urlencode }}">Look up</a></td></tr>
+                    {% endfor %}</tbody>
+                    {% elif panel == 'cves' %}
+                    <thead><tr><th>CVE</th><th>Product</th><th>Named by</th><th>Exploited</th><th title="Chance of being attacked in the next 30 days">EPSS</th><th>Last named</th><th></th></tr></thead>
+                    <tbody>{% for r in rows %}
+                        <tr><td class="sync-value-mono nowrap">{{ r.value }}</td><td>{{ r.product or '—' }}</td><td><strong>{{ r.sources }}</strong> {{ seen_by(r) }}</td>
+                            <td>{% if r.kev %}<span class="kev-badge">{{ 'Ransomware' if r.ransomware else 'Yes' }}</span>{% else %}<span class="text-muted">Not listed</span>{% endif %}</td>
+                            <td>{% if r.epss is not none %}{{ '%.1f' | format(r.epss * 100) }}%{% else %}<span class="text-muted">—</span>{% endif %}</td>
+                            <td class="nowrap">{{ r.seen_by[0].day if r.seen_by }}</td>
+                            <td><a class="btn-secondary" href="/cve/{{ r.value }}">CVE details</a></td></tr>
+                    {% endfor %}</tbody>
+                    {% else %}
+                    <thead><tr><th>CVE</th><th>Product</th><th>What it is</th><th>Ransomware</th><th>In your sources</th><th>Added</th><th></th></tr></thead>
+                    <tbody>{% for r in rows %}
+                        <tr><td class="sync-value-mono nowrap">{{ r.value }}</td><td>{% if not r.product.startswith(r.vendor) %}{{ r.vendor }} {% endif %}{{ r.product }}</td><td>{{ r.name }}</td>
+                            <td>{% if r.ransomware %}<span class="kev-badge">Yes</span>{% else %}<span class="text-muted">Not known</span>{% endif %}</td>
+                            <td>{% if r.sources %}<a class="related-link nowrap" href="/library?q={{ r.value }}">{{ r.sources }} source{{ '' if r.sources == 1 else 's' }}</a>{% else %}<span class="text-muted">—</span>{% endif %}</td>
+                            <td class="nowrap">{{ r.added }}</td>
+                            <td><a class="btn-secondary" href="/cve/{{ r.value }}">CVE details</a></td></tr>
+                    {% endfor %}</tbody>
+                    {% endif %}
+                </table>
+            </div>
+            {% endif %}
+        </section>
+    </main>
+{% endblock %}
+
+{% block scripts %}
+{% if export %}
+<script id="list-data" type="application/json">{{ export | tojson }}</script>
+<script>
+    const LIST = JSON.parse(document.getElementById('list-data').textContent);
+    function copyList(btn) {
+        navigator.clipboard.writeText(LIST.map((r) => r.defanged).join('\n')).then(() => {
+            const label = btn.textContent;
+            btn.textContent = `Copied ${LIST.length}`;
+            setTimeout(() => { btn.textContent = label; }, 1800);
+        });
+    }
+    function downloadList() {
+        // A leading apostrophe stops spreadsheets from running a cell such as =1+1 as a formula
+        const esc = (v) => `"${String(v).replace(/^[=+\-@\t\r]/, "'$&").replace(/"/g, '""')}"`;
+        const rows = ['type,value,defanged,sources'].concat(LIST.map((r) => [r.type, r.value, r.defanged, r.sources].map(esc).join(',')));
+        const url = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8' }));
+        Object.assign(document.createElement('a'), { href: url, download: `{{ panel }}_${new Date().toISOString().slice(0, 10)}.csv` }).click();
+        URL.revokeObjectURL(url);
+    }
+</script>
+{% endif %}
+{% endblock %}

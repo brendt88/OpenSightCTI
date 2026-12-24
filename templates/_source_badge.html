@@ -1,9 +1,18 @@
-{# Coloured "where is this from" label, shared by the Library, article, CVE and Sightings views.
-   Red / amber / green / blue are reserved for risk, so these use other colours. The word carries the meaning. #}
+{# "Where is this from" label, shared by the Library, article, CVE and Sightings views.
+   Colour is reserved for risk, so kinds are told apart by icon and word. #}
 {% set SOURCE_KINDS = {'rss': 'Blog / news', 'github': 'GitHub', 'telegram': 'Telegram', 'bluesky': 'Bluesky', 'feed': 'Blocklist'} %}
+{% macro source_icon(kind) -%}
+    <svg class="src-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        {%- if kind == 'rss' %}<path d="M4 11a9 9 0 0 1 9 9"/><path d="M4 4a16 16 0 0 1 16 16"/><circle cx="5" cy="19" r="1"/>
+        {%- elif kind == 'github' %}<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="8" r="3"/><path d="M6 9v6"/><path d="M18 11a7 7 0 0 1-7 5H9"/>
+        {%- elif kind == 'telegram' %}<path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4z"/>
+        {%- elif kind == 'bluesky' %}<path d="M12 11C10 7 6 4 4 4c-2 0-1 7 0 9 1 2 4 2 5 2-3 1-4 3-2 5s4-1 5-4c1 3 3 6 5 4s1-4-2-5c1 0 4 0 5-2 1-2 2-9 0-9-2 0-6 3-8 7z"/>
+        {%- else %}<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>{% endif -%}
+    </svg>
+{%- endmacro %}
 {% macro source_badge(source) -%}
     {%- set kind = source.split(':')[0] -%}
     {%- if ':' in source and kind in SOURCE_KINDS -%}
-        <span class="src-badge src-{{ kind }}">{{ SOURCE_KINDS[kind] }}</span>
+        <span class="src-badge">{{ source_icon(kind) }}{{ SOURCE_KINDS[kind] }}</span>
     {%- endif -%}
 {%- endmacro %}

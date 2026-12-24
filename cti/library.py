@@ -1,7 +1,8 @@
 """Library: search across collected documents (RSS articles now; Telegram/Bluesky posts later).
 
 Two ways a document matches:
-  - full-text search (SQLite FTS5) over title + body, with safe query handling;
+  - full-text search (SQLite FTS5) over title + body, with safe query handling. It matches whole words;
+    partial=True also finds the letters inside longer words ("isc" in "Cisco");
   - indicator search: if the query is an IP/domain/URL/hash, documents that produced a sighting for it
     are found exactly via the sightings table (this also catches defanged spellings like 1.2.3[.]4).
 """
@@ -36,6 +37,64 @@ def fts_query(user_query: str) -> str:
     return " ".join(parts)
 
 
+def partial_clause(user_query: str):
+    """The same query as SQL (where, params) that also matches inside words. AND / OR / NOT work as in fts_query."""
+    sql, params, glue = [], [], "AND"
+    for tok in re.findall(r'"[^"]+"|\S+', user_query or ""):
+        if tok in _OPERATORS:
+            glue = tok if sql else "AND"
+            continue
+        tok = tok.strip('"').strip()
+        if not tok:
+            continue
+        if sql:
+            sql.append("OR" if glue == "OR" else "AND")
+        like = "%" + re.sub(r"([\\%_])", r"\\\1", tok) + "%"
+        sql.append(("NOT " if glue == "NOT" else "")
+                   + r"(COALESCE(d.title, '') LIKE ? ESCAPE '\' OR COALESCE(d.content, '') LIKE ? ESCAPE '\')")
+        params += [like, like]
+        glue = "AND"
+    return ("(" + " ".join(sql) + ")" if sql else ""), params
+
+
+def highlight_patterns(query: str, ioc_value: str = None, partial: bool = False) -> list:
+    """What to mark in a result: the same words the search matched, and not the ones after NOT."""
+    patterns = [_ioc_pattern(ioc_value)] if ioc_value else []
+    after_not = False
+    for tok in re.findall(r'"[^"]+"|\S+', query or ""):
+        if tok in _OPERATORS:
+            after_not = tok == "NOT"
+            continue
+        word, skip, after_not = tok.strip('"'), after_not, False
+        if skip:
+            continue
+        if partial:
+            if len(word) >= 2:
+                patterns.append(re.compile(re.escape(word), re.I))
+        else:   # like the search index: letters and digits form words, anything else separates them
+            parts = re.findall(r"[^\W_]+", word)
+            if parts:
+                patterns.append(re.compile(r"(?<![^\W_])" + r"[\W_]+".join(map(re.escape, parts)) + r"(?![^\W_])", re.I))
+    return patterns
+
+
+def mark(text: str, patterns: list, start: int = 0, end: int = None) -> list:
+    """text[start:end] as [(part, is_match), ...]. Matching looks at the whole text, so a cut word is not a whole word."""
+    end = len(text) if end is None else end
+    segments, pos = [], start
+    for s, e in sorted((m.start(), m.end()) for p in patterns for m in p.finditer(text, max(0, start - 200))
+                       if m.start() < end):
+        if s < pos or e > end:
+            continue
+        if s > pos:
+            segments.append((text[pos:s], False))
+        segments.append((text[s:e], True))
+        pos = e
+    if pos < end:
+        segments.append((text[pos:end], False))
+    return segments
+
+
 def _ioc_pattern(value: str):
     """Regex that finds an indicator in stored text even when the author defanged it."""
     escaped = re.escape(value)
@@ -44,42 +103,30 @@ def _ioc_pattern(value: str):
     return re.compile(escaped, re.I)
 
 
-def make_snippet(content: str, query: str, ioc_value: str = None):
+def make_snippet(content: str, patterns: list):
     """[(text, is_match), ...] around the first match, so the template can highlight without |safe."""
-    content = content or ""
-    patterns = []
-    if ioc_value:
-        patterns.append(_ioc_pattern(ioc_value))
-    words = [w.strip('"') for w in re.findall(r'"[^"]+"|\S+', query or "") if w not in _OPERATORS]
-    patterns += [re.compile(re.escape(w), re.I) for w in words if len(w) >= 2]
-    first = None
-    for p in patterns:
-        m = p.search(content)
-        if m and (first is None or m.start() < first.start()):
-            first = m
-    if not first:
-        text = content[:SNIPPET_CHARS].replace("\n", " ")
-        return [(text + ("…" if len(content) > SNIPPET_CHARS else ""), False)]
-    start = max(0, first.start() - SNIPPET_CHARS // 3)
-    window = content[start:start + SNIPPET_CHARS].replace("\n", " ")
-    segments, pos = [], 0
-    hits = sorted((m.start(), m.end()) for p in patterns for m in p.finditer(window))
-    for s, e in hits:
-        if s < pos:
-            continue
-        if s > pos:
-            segments.append((window[pos:s], False))
-        segments.append((window[s:e], True))
-        pos = e
-    segments.append((window[pos:], False))
+    content = (content or "").replace("\n", " ")
+    found = [m for m in (p.search(content) for p in patterns) if m]
+    start = max(0, min(m.start() for m in found) - SNIPPET_CHARS // 3) if found else 0
+    if start:   # begin at a word, not in the middle of one
+        space = content.find(" ", start, start + 30)
+        start = space + 1 if space != -1 else start
+    end = min(len(content), start + SNIPPET_CHARS)
+    segments = mark(content, patterns, start, end)
     if start > 0:
         segments.insert(0, ("…", False))
-    if start + SNIPPET_CHARS < len(content):
+    if end < len(content):
         segments.append(("…", False))
     return segments
 
 
-def search(query: str = "", source: str = "", iocs_only: bool = False, page: int = 1, language: str = ""):
+def _web_link(url):
+    """Only http(s) links are shown: collected text comes from strangers, and a javascript: link would run code."""
+    return url if re.match(r"https?://", url or "", re.I) else None
+
+
+def search(query: str = "", source: str = "", iocs_only: bool = False, page: int = 1, language: str = "",
+           partial: bool = False):
     """Returns (rows, total, info). info explains how the query was interpreted."""
     query = (query or "").strip()[:300]
     where, params = [], []
@@ -104,7 +151,12 @@ def search(query: str = "", source: str = "", iocs_only: bool = False, page: int
     fts_ids = None
     if query and (info["mode"] == "text" or info["mode"] == "indicator"):
         match = fts_query(query)
-        if match and db.FTS_AVAILABLE:
+        if partial and info["mode"] == "text":   # an indicator is always matched exactly
+            clause, values = partial_clause(query)
+            if clause:
+                where.append(clause)
+                params += values
+        elif match and db.FTS_AVAILABLE:
             try:
                 with connect() as conn:
                     fts_ids = [r[0] for r in conn.execute(
@@ -112,7 +164,7 @@ def search(query: str = "", source: str = "", iocs_only: bool = False, page: int
                     )]
             except sqlite3.OperationalError as exc:
                 info["error"] = f"Search syntax not understood ({exc}); showing plain matches instead."
-        if fts_ids is None:  # FTS unavailable or failed: simple substring search
+        if fts_ids is None and not (partial and info["mode"] == "text"):  # FTS unavailable or failed: simple substring search
             where.append("(d.title LIKE ? OR d.content LIKE ?)")
             params += [f"%{query}%", f"%{query}%"]
 
@@ -153,11 +205,13 @@ def search(query: str = "", source: str = "", iocs_only: bool = False, page: int
                 LIMIT ? OFFSET ?""",
             (*params, PAGE_SIZE, offset),
         )]
+    patterns = highlight_patterns(query if info["mode"] == "text" else "", info["ioc"]["value"] if info["ioc"] else None, partial)
     for r in rows:
         r["extra"] = json.loads(r.pop("extra_json") or "{}")
+        r["url"] = _web_link(r["url"])
         content = r.pop("content")
-        r["snippet"] = make_snippet(content, query if info["mode"] == "text" else "",
-                                    info["ioc"]["value"] if info["ioc"] else None)
+        r["title_parts"] = mark(r["title"] or "(untitled)", patterns)
+        r["snippet"] = make_snippet(content, patterns)
         r["chars"] = len(content or "")
     return rows, total, info
 
@@ -170,4 +224,5 @@ def get_document(doc_id: int):
         return None
     d = dict(row)
     d["extra"] = json.loads(d.pop("extra_json") or "{}")
+    d["url"] = _web_link(d["url"])
     return d

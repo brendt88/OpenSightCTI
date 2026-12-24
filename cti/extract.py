@@ -20,6 +20,7 @@ import requests
 
 from . import net
 from .db import connect
+from .feeds import match_many
 
 MAX_INPUT_CHARS = 500_000
 CONTEXT_CHARS = 70
@@ -51,6 +52,8 @@ REFERENCE_DOMAINS = {
     "w3.org", "schema.org", "mozilla.org", "cloudflare.com", "bsky.app", "infosec.exchange",
     "thedfirreport.com", "greynoise.io", "check-host.net", "check-host.cc", "host-tracker.com", "downforeveryoneorjustme.com", "isitdownrightnow.com",
     "asp.net", "vb.net", "microsoft.net", "go.dev", "python.org", "nodejs.org", "php.net", "abuseipdb.com", "opencti.io", "misp-project.org",
+    "nginx.com", "nginx.org", "apache.org", "openssl.org", "kernel.org", "owasp.org", "ubuntu.com", "debian.org", "redhat.com",
+    "oracle.com", "sans.org",
 }
 # Windows COM ProgIDs that malware analyses quote constantly (and that end in real TLDs: .stream, .shell...)
 COM_PROGIDS = {
@@ -89,12 +92,40 @@ URL_RE = re.compile(r"\b(?:https?|ftp)://[^\s<>\"'`{}|\\^\[\]]+", re.I)
 EMAIL_RE = re.compile(r"\b[a-z0-9._%+-]{1,64}@(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]{1,62}\b", re.I)
 TELEGRAM_RE = re.compile(r"\b(?:https?://)?(?:t|telegram)\.me/(?:s/)?(\+[\w-]{8,}|joinchat/[\w-]+|[A-Za-z][A-Za-z0-9_]{4,31})\b", re.I)
 HASH_RE = re.compile(r"(?<![0-9a-z])(?:[0-9a-f]{64}|[0-9a-f]{40}|[0-9a-f]{32})(?![0-9a-z])", re.I)
-CVE_RE = re.compile(r"\bCVE-\d{4}-\d{4,7}\b", re.I)
-ATTACK_RE = re.compile(r"\b(?:T1\d{3}(?:\.\d{3})?|TA00\d{2})\b")
-IPV4_RE = re.compile(r"(?<![\w.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?!\w|\.\d)")  # not inside identifiers: App_1.0.7.0_x64
+CVE_RE = re.compile(r"\bCVE-[0-9]{4}-[0-9]{4,7}\b", re.I)
+ATTACK_RE = re.compile(r"\b(?:T1[0-9]{3}(?:[./][0-9]{3})?|TA00[0-9]{2})\b")   # T1059.001, or /T1059/001/ in a link
+IPV4_RE = re.compile(r"(?<![\w.])(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?!\w|\.[0-9])")  # not inside identifiers: App_1.0.7.0_x64
 IPV6_RE = re.compile(r"(?<![\w:.])(?=[0-9a-f:]*:[0-9a-f:]*:)[0-9a-f:]{2,39}(?![\w:])", re.I)
 DOMAIN_RE = re.compile(r"(?<![\w@.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62})(?![\w-]|\.[a-z0-9])", re.I)
-VERSION_CONTEXT_RE = re.compile(r"(?:\bv|version|ver\.?|build|release|rev\.?)\s*$", re.I)
+# Four numbers that are not an address: "build `1.0.2.3`", "Suite 4.5.6.7", "12.5.8.1 ms". Whole words only,
+# because "C2 server 45.9.148.10" ends in "ver" too. A defanged address is never taken for a version.
+VERSION = "looks like a version number"
+VERSION_BEFORE_RE = re.compile(r"\b(?:v|version|ver|build|release|rev|revision|schema|firmware|patch|hotfix|suite|section|chapter|"
+                               r"jitter|bldg|building)\b\.?[ \t:=*`\"'(]*\Z"
+                               r"|--(?:retry|retries|timeout|delay|interval|ver|version)[ =]\Z", re.I)
+# "Nginx 1.24.0.1," or "Python/3.11.9.0". Kept strict on purpose: a known product, a low first number (see run()) and
+# punctuation right after it, so a log line such as "nginx 5.161.217.124 GET /" still counts as an address.
+_PRODUCTS = (r"\b(?:kernel|openssl|openssh|nginx|httpd|apache|tomcat|python|java(?: se)?|php|mysql|mariadb|postgresql|chrome|"
+             r"chromium|firefox|windows|ubuntu|debian|linux|elastic[ -]agent|sysmon|powershell|module[ \t]+[a-z][\w-]{1,20}|(?<![\w-][ \t])node(?:\.?js)?)")
+PRODUCT_SPACE_RE = re.compile(_PRODUCTS + r"[ \t]+\Z", re.I)
+PRODUCT_SLASH_RE = re.compile(_PRODUCTS + r"/\Z|\becs-\Z", re.I)
+PRODUCT_END_RE = re.compile(r"[),;]|[\"'](?=\s|\Z)|[ \t]+/[ \t]|\.?(?:\s*\Z|[ \t]*\n)")
+PRODUCT_MAX_FIRST = 30
+# Log field names that end in a real web ending (host.name, user.email). Every part must be a known field word: going by
+# the first word alone would hide real attacker sites such as cloud.<name>.net or mail.<name>.top.
+FIELD = "log field name, not a domain"
+_FIELD_PARTS = (r"(?:\.(?:parent|target|effective|changes|account|question|answers|original|os|pe|geo|as|code_signature|entity_id|thread|"
+                r"file|process|user|group|image|network))*\.(?:name|id|email|software|group|host|date|to|read|parent|network)")
+FIELD_ANYWHERE_RE = re.compile(r"(?:host|user|process|file|agent|container|event|session|source|destination|rule|registry|winlog|"
+                               r"client|observer|log|related|threat|orchestrator|kubernetes|organization)" + _FIELD_PARTS)
+# These first words are common in real addresses too, so only when used as a field: "mail.to: x", "cloud.account.id=x"
+FIELD_AS_KEY_RE = re.compile(r"(?:mail|email|cloud|server|dns|url|service|network|message|http|device)" + _FIELD_PARTS)
+KEY_END_RE = re.compile(r"[\"'`]?[ \t]{0,3}(?::(?!\d)|=)")
+HIDDEN_BY_GUESS = {VERSION, FIELD}   # reasons that read the wording around a value, so they can be wrong
+# 32 hex digits that are not the hash of a file
+NOT_FILE_HASH_RE = re.compile(r"(?P<imp>\bimp[ _-]?hash)[\"']?\s{0,3}[:=]?\s{0,3}[\"']?\Z|"
+                              r"\b(?:trace|span|session|request|correlation|transaction)[._ -]?(?:id|guid)[\"']?\s{0,3}[:=]\s{0,3}[\"']?\Z", re.I)
+VERSION_AFTER_RE = re.compile(r"[ \t*`\"')]*(?:ms|[kmg]b)\b", re.I)
 HASH_LABEL = {32: "md5", 40: "sha1", 64: "sha256"}
 
 LOOKUP_TYPES = {"ip", "domain", "url", "hash"}  # types the enrichment pipeline accepts
@@ -188,7 +219,9 @@ def registrable_domain(domain: str) -> str:
 
 def _is_reference_domain(domain: str, extra=()) -> bool:
     d = domain.lower()
-    return any(d == r or d.endswith("." + r) for r in (*REFERENCE_DOMAINS, *extra))
+    labels = d.split(".")[-4:]   # no reference domain has more than 3 parts
+    return any(".".join(labels[i:]) in REFERENCE_DOMAINS for i in range(len(labels))) \
+        or any(d == r or d.endswith("." + r) for r in extra)
 
 
 def defang(value: str, ioc_type: str) -> str:
@@ -224,14 +257,18 @@ class _Extractor:
     def __init__(self, text: str, ignore_domains=()):
         self.text, self.defanged_spans = refang_text(text)
         self.ignore_domains = tuple(d.lower().strip(".") for d in ignore_domains if d)
-        self.claimed: List[Tuple[int, int]] = []
+        # One byte per character: marks are set and tested directly, so a long paste stays fast
+        self.claimed = bytearray(len(self.text))
+        self.defanged = bytearray(len(self.text))
+        for s, e in self.defanged_spans:
+            self.defanged[s:e] = b"\x01" * (e - s)
         self.items: Dict[Tuple[str, str], Extracted] = {}
 
     def _overlaps(self, start, end):
-        return any(s < end and start < e for s, e in self.claimed)
+        return self.claimed.find(1, start, end) >= 0
 
     def _was_defanged(self, start, end):
-        return any(s < end and start < e for s, e in self.defanged_spans)
+        return self.defanged.find(1, start, end) >= 0
 
     def _context(self, start, end):
         a, b = max(0, start - CONTEXT_CHARS), min(len(self.text), end + CONTEXT_CHARS)
@@ -240,19 +277,24 @@ class _Extractor:
 
     def add(self, ioc_type, value, start, end, subtype=None, host=None, suppressed=None, claim=True):
         if claim:
-            self.claimed.append((start, end))
+            self.claimed[start:end] = b"\x01" * (end - start)
         key = (ioc_type, value)
         item = self.items.get(key)
         if item is None:
             item = Extracted(ioc_type, value, subtype=subtype, first_pos=start, host=host,
                              context=self._context(start, end), suppressed=suppressed)
             self.items[key] = item
+        elif item.suppressed in HIDDEN_BY_GUESS and not suppressed:
+            # Mentioned again in another way: do not hide what may be a real address
+            item.suppressed, item.context = None, self._context(start, end)
         item.count += 1
         if self._was_defanged(start, end):
             item.defanged_in_source = True
             item.suppressed = None if item.suppressed and "file name" in item.suppressed else item.suppressed
 
     def domain_problem(self, domain: str, start: int, end: int, in_url: bool = False) -> Optional[str]:
+        if len(domain) > 253:
+            return "too long to be a real domain"
         labels = domain.split(".")
         tld = labels[-1]
         if not valid_tld(tld):
@@ -276,6 +318,23 @@ class _Extractor:
         if _is_reference_domain(domain):
             return "reference / vendor domain"
         return None
+
+    def _is_version(self, value: str, start: int, end: int) -> bool:
+        before = self.text[max(0, start - 24):start]
+        if VERSION_BEFORE_RE.search(before) or VERSION_AFTER_RE.match(self.text, end):
+            return True
+        return int(value.split(".")[0]) <= PRODUCT_MAX_FIRST and bool(
+            PRODUCT_SLASH_RE.search(before) or (PRODUCT_SPACE_RE.search(before) and PRODUCT_END_RE.match(self.text, end)))
+
+    def _keep_blocklisted(self):
+        """Safety net: something on a saved blocklist is never hidden as a version number or field name."""
+        versions = [i for i in self.items.values() if i.suppressed in HIDDEN_BY_GUESS]
+        if not versions:
+            return
+        listed = match_many([(i.type, i.value) for i in versions])
+        for i in versions:
+            if any(m["verdict"] == "MALICIOUS" and m["how"] == "exact" for m in listed.get((i.type, i.value), [])):
+                i.suppressed = None
 
     def run(self):
         t = self.text
@@ -307,7 +366,7 @@ class _Extractor:
                 continue
             value = m.group(0).lower()
             domain = value.split("@", 1)[1]
-            problem = None if valid_tld(domain.rsplit(".", 1)[-1]) else "not a real top-level domain"
+            problem = self.domain_problem(domain, m.start(), m.end(), in_url=True)   # same rules as for links
             self.add("email", value, m.start(), m.end(), suppressed=problem)
 
         for m in TELEGRAM_RE.finditer(t):
@@ -325,13 +384,18 @@ class _Extractor:
                 problem = "placeholder / not a real hash"
             elif re.search(r"commit\W{0,3}$", t[max(0, m.start() - 12):m.start()], re.I):
                 problem = "git commit id"
+            else:
+                label = NOT_FILE_HASH_RE.search(t[max(0, m.start() - 40):m.start()])
+                if label:
+                    problem = ("import hash (IMPHASH): describes how a program is built, it is not the hash of a file" if label["imp"]
+                               else "an ID from a log, not the hash of a file")
             self.add("hash", value, m.start(), m.end(), subtype=HASH_LABEL[len(value)], suppressed=problem)
 
         for m in CVE_RE.finditer(t):
             self.add("cve", m.group(0).upper(), m.start(), m.end())
 
         for m in ATTACK_RE.finditer(t):
-            self.add("attack", m.group(0), m.start(), m.end())
+            self.add("attack", m.group(0).replace("/", "."), m.start(), m.end())
 
         for m in IPV4_RE.finditer(t):
             if self._overlaps(m.start(), m.end()):
@@ -339,8 +403,8 @@ class _Extractor:
             value = m.group(0)
             ip = ipaddress.ip_address(value)
             problem = None
-            if VERSION_CONTEXT_RE.search(t[max(0, m.start() - 10):m.start()]):
-                problem = "looks like a version number"
+            if not self._was_defanged(m.start(), m.end()) and self._is_version(value, m.start(), m.end()):
+                problem = VERSION
             elif not ip.is_global:
                 problem = "private / reserved address"
             elif value in WELL_KNOWN_IPS:
@@ -354,6 +418,8 @@ class _Extractor:
                 ip = ipaddress.ip_address(m.group(0))
             except ValueError:
                 continue
+            if ip.is_unspecified:   # "::" is punctuation far more often than an address
+                continue
             self.add("ip", str(ip), m.start(), m.end(), subtype="ipv6",
                      suppressed=None if ip.is_global else "private / reserved address")
 
@@ -363,15 +429,20 @@ class _Extractor:
             value = m.group(1).lower()
             if value.replace(".", "").isdigit():
                 continue
-            self.add("domain", value, m.start(), m.end(), suppressed=self.domain_problem(value, m.start(), m.end()))
+            problem = self.domain_problem(value, m.start(), m.end())
+            if not problem and not self._was_defanged(m.start(), m.end()) and (
+                    FIELD_ANYWHERE_RE.fullmatch(value) or (FIELD_AS_KEY_RE.fullmatch(value) and KEY_END_RE.match(t, m.end()))):
+                problem = FIELD
+            self.add("domain", value, m.start(), m.end(), suppressed=problem)
 
+        self._keep_blocklisted()
         return sorted(self.items.values(), key=lambda i: i.first_pos)
 
 
 def extract_iocs(text: str, ignore_domains=()) -> ExtractionResult:
     """Extract indicators from text. ignore_domains: e.g. the blog's own domain."""
     t0 = time.perf_counter()
-    text = text or ""
+    text = (text or "").replace("\r\n", "\n")   # text pasted into a browser arrives with Windows line ends
     truncated = len(text) > MAX_INPUT_CHARS
     text = text[:MAX_INPUT_CHARS]
     items = _Extractor(text, ignore_domains).run()

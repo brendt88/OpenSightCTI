@@ -63,8 +63,10 @@
         { id: 'triage-results', page: 'triage', when: '.triage-headline', steps: [
             { at: '.triage-headline', title: 'The answer first', text: 'This is the overall verdict for the whole alert, and why. UNKNOWN means not enough information, not safe.' },
             { at: '.triage-table tbody tr', title: 'Every indicator, worst first', text: 'Each row is one address, link or file from the alert. The Why column shows the evidence.' },
+            { at: '.verdict-filter', title: 'One verdict at a time', text: 'Show only the malicious ones, for example. The counts at the top do the same.' },
             { at: '#enrich-all', title: 'Check the unknowns', text: 'This asks live sources such as VirusTotal about the unknown ones. It needs the internet and uses your daily allowance.' },
             { at: '.behaviour', title: 'What the commands do', text: 'Hidden commands are decoded and explained, with a MITRE ATT&CK reference. Click the evidence to see where it came from.' },
+            { at: '#files', title: 'Files worth a look', text: 'Every file and program in the alert with its folder. Amber marks places attackers like, such as Temp or Downloads.' },
             { at: '#playbook-panel .section-heading', title: 'What to do next', text: 'A checklist chosen to fit this alert. Tick steps as you finish them.' },
             { at: '#export-panel .section-heading', title: 'Write it up', text: 'Builds a ticket with your notes and ticked steps, plus ready-made searches for Microsoft Defender, Sentinel and Splunk.' },
         ] },
@@ -81,6 +83,7 @@
             { at: '#export-panel .section-heading', title: 'Write it up', text: 'Builds a ticket, plus searches to find who else received the email.' },
         ] },
         { id: 'email', page: 'email', steps: [
+            { at: '#use-example', title: 'No email to hand?', text: 'This fills in a made-up phishing email. Then press Analyse.' },
             { at: '.query-panel textarea', title: 'Paste the full email', text: 'Include the headers, the technical lines at the top. They show who really sent it.', sample: ['/sample/email', 'Fill in a sample email'] },
             { at: '.query-panel details', title: 'Where are the headers?', text: 'Open this for steps in Outlook, Gmail and others.' },
             { at: '.query-panel input[type="file"]', title: 'Or upload the file', text: 'An .eml file is easiest. Attachments are never opened, and nothing is stored.' },
@@ -91,14 +94,15 @@
         ] },
         { id: 'decode', page: 'decode', steps: [
             { at: '#decode-text', title: 'Paste unreadable text', text: 'For commands that look like random letters, such as "powershell -enc SQBFAFgA…". It is only read, never run.' },
-            { at: '#decode-form .btn-secondary', title: 'No sample to hand?', text: 'This fills in an example. Then press Decode.' },
+            { at: '#decode-form .btn-secondary', title: 'No sample to hand?', text: 'This fills in an example and decodes it.' },
         ] },
         { id: 'cve', page: 'lookup', path: /^\/cve\//, steps: [
-            { at: '.metrics-strip', title: 'How urgent is it?', text: 'CVSS is how severe the flaw is. EPSS is the chance it will be attacked in the next 30 days. KEV means it is already being attacked.' },
-            { at: 'main .card-section:nth-of-type(2)', title: 'Is there attack code?', text: 'A Metasploit module means an attack is easy to carry out, so patch sooner.' },
+            { at: '.verdict-score', title: 'How severe is it?', text: 'CVSS rates the flaw itself, from 0 to 10. It does not say whether anyone is attacking it.' },
+            { at: '.metrics-strip', title: 'How urgent is it?', text: 'KEV means it is already being attacked. EPSS is the chance it will be attacked in the next 30 days.' },
+            { at: '#exploits', title: 'Is there attack code?', text: 'A Metasploit module means an attack is easy to carry out, so patch sooner.' },
         ] },
         { id: 'lookup-results', page: 'lookup', when: '.verdict-header', steps: [
-            { at: '.verdict-header', title: 'Risk score', text: '0 is low risk, 100 is high. The labels show how sure the app is and how old the result is.' },
+            { at: '.verdict-header', title: 'Risk score', text: '0 is low risk, 100 is high. The line beside it shows how sure the app is and how old the result is.' },
             { at: '.coverage-bar', title: 'Who was asked', text: 'What each source said about it. "No hits" means that source has no record, which is not proof it is safe.' },
             { at: '.risk-panel', title: 'Why this score', text: 'Every point is listed with its source, so you can judge the evidence yourself.' },
             { at: '[aria-controls="sightings-tab"]', title: 'Seen before?', text: 'Sightings lists every collected report, post or list that mentioned it.' },
@@ -107,6 +111,16 @@
             { at: '#omni-input', title: 'Look something up', text: 'Type an IP address, domain, link, file hash or CVE number and press Enter.' },
             { at: '.sample-chips', title: 'Try an example', text: 'Click one of these to fill it in, then press Look up.' },
         ] },
+        { id: 'dashboard-list', page: 'dashboard', path: /^\/dashboard\//, steps: [
+            { at: '.workbench-header', title: 'The whole list', text: 'Everything behind that dashboard panel, found with the same sources and period.' },
+            { at: '.list-period', title: 'Change the period', text: 'This only changes this page. Your dashboard keeps its own period.' },
+            { at: '.list-table tbody tr', title: 'Where it came from', text: 'Click a source to see the article that named it, or use the button at the end to look it up.' },
+        ] },
+        { id: 'dashboard', page: 'dashboard', steps: [
+            { at: '.dash-grid', title: 'What is new', text: 'New articles, much-discussed CVEs and repeated indicators from the sources you follow. It uses saved data, so it also works offline.' },
+            { at: '.dash-panel .section-heading', title: 'Move and resize', text: 'Drag a panel by its title to move it. Drag its bottom-right corner to resize it. On a small screen the panels are stacked instead.' },
+            { at: '.dash-settings > summary', title: 'Make it yours', text: 'Choose the panels, the sources to follow and the topics you care about.' },
+        ] },
         { id: 'report', page: 'report', steps: [
             { at: '#ioc-input', title: 'What is the report about?', text: 'Enter an indicator. One you have already looked up is quickest.' },
             { at: '[name="report_mode"]', title: 'Pick a style', text: 'Choose who the report is for.' },
@@ -114,6 +128,7 @@
         ] },
         { id: 'extract-results', page: 'extract', when: 'main.workbench-card', steps: [
             { at: '.workbench-header', title: 'What was found', text: 'Every address, link, file hash and CVE in the text, grouped by type and checked against saved blocklists.' },
+            { at: '.section-nav', title: 'Go straight to one type', text: 'Click a button to jump there. A red note means something of that type is on one of your blocklists.' },
             { at: '#copy-defanged-btn', title: 'Take it with you', text: '"Defanged" changes evil.com to evil[.]com, so nobody clicks it by accident.' },
         ] },
         { id: 'extract', page: 'extract', steps: [
@@ -128,12 +143,14 @@
         ] },
         { id: 'sources-2', page: 'sources', steps: [
             { at: '.source-jump', title: 'Four kinds of source', text: 'Blogs, GitHub, Telegram and Bluesky each have their own part of this page. Jump to one here.' },
+            { at: '#rss .section-heading', title: 'Hide what you do not need', text: 'Click any title to fold that part away. The app remembers it for next time.' },
             { at: '#add-rss .how-btn', title: 'Adding your own', text: 'Every kind has a "Show me how" button that walks you through its form, box by box.' },
             { at: '#rss tbody tr', title: 'What you already follow', text: 'Health shows whether it is working. If it says failing for a long time, the site has probably moved.' },
             { at: '#rss tbody tr .row-actions', title: 'Look after it', text: 'Check it now, pause it for a while or remove it. Removing keeps the articles you already collected.' },
         ] },
         { id: 'collectors-2', page: 'collectors', steps: [
             { at: '.workbench-header', title: 'Collection runs by itself', text: 'While the app is open and online, it keeps its data fresh. If your computer was off, it catches up when you start the app.' },
+            { at: '#add-new .section-heading', title: 'Hide what you do not need', text: 'Click any title to fold that part away. The app remembers it for next time.' },
             { at: '#add-new .add-grid', title: 'Add something new', text: 'Pick what you want to follow. You are taken to the right form and shown what to fill in.' },
             { at: '.status-help', title: 'Is it working?', text: 'Every row below has a status. Open this to see what each one means.' },
             { at: '[aria-label="Content collectors"] tbody tr', title: 'One row per job', text: 'It shows what the job collects, when it last ran and when it runs next.' },
@@ -266,6 +283,8 @@
     }
 
     function run(steps, lastLabel, done) {
+        // A step inside a folded section would be skipped as hidden (js/sections.js; the user's choice is kept)
+        if (window.openSection) steps.forEach((s) => s.at && window.openSection(document.querySelector(s.at), false));
         steps = usable(steps);
         if (!steps.length) { done(false); return; }
         let i = 0;

@@ -1,0 +1,49 @@
+{# TRIAL DESIGN (static/css/trial.css): verdict, and what the score is made of. Quick Lookup results only. #}
+<div class="verdict-header">
+    {% if risk %}
+        <div class="verdict-score {{ risk.level }}">
+            <span class="verdict-num">{{ '—' if risk.level == 'UNKNOWN' else risk.score }}</span>
+            <span class="verdict-label">{{ risk.label | capitalize }}</span>
+        </div>
+    {% endif %}
+    <div class="verdict-main">
+        <div class="ioc-title" id="active-ioc-value">{{ report.ioc_value }}</div>
+        <div class="verdict-meta">
+            <span>{{ {'IP': 'IP address', 'DOMAIN': 'Domain', 'HASH': 'File hash', 'URL': 'Link'}.get(report.ioc_type, report.ioc_type) }}</span>
+            {% if risk %}<span>{{ risk.confidence | capitalize }} confidence</span>{% endif %}
+            {% if report.offline %}<span class="text-warn" title="Only the blocklists saved on this computer were checked">Offline check</span>
+            {% elif report.stale %}<span class="text-warn" title="Over 24 h old. Shown because offline mode cannot fetch a newer one">Old lookup from {{ report.cached_time }}</span>
+            {% elif report.from_cache %}<span title="From the 24 h cache: no API quota used">Saved lookup from {{ report.cached_time }}</span>
+            {% else %}<span>Looked up just now</span>{% endif %}
+        </div>
+    </div>
+    <div class="header-actions">
+        <button type="button" id="copy-ioc-btn" class="btn-secondary" onclick="copyIocValue()">Copy</button>
+        <a href="/library?q={{ report.ioc_value | urlencode }}" class="btn-secondary" title="Articles and posts that mention it">Library</a>
+        {% if active_page == 'report' %}<a href="/?ioc={{ report.ioc_value | urlencode }}" class="btn-secondary">Quick Lookup</a>
+        {% else %}<a href="/report?ioc={{ report.ioc_value | urlencode }}" class="btn-secondary">Draft report</a>{% endif %}
+        {% set export_page = 'AI Report' if active_page == 'report' else 'Quick Lookup' %}{% set export_subject = report.ioc_value %}
+        {% include "_export_button.html" %}
+    </div>
+</div>
+
+{% if risk and risk.level != 'UNKNOWN' %}
+    {% set up = risk.factors | selectattr('points', 'gt', 0) | list %}
+    {% set down = risk.factors | selectattr('points', 'lt', 0) | list %}
+    {% set main = up if risk.level != 'CLEAN' else (down or up) %}
+    <div class="score-scale" role="img" aria-label="Risk score {{ risk.score }} out of 100: {{ risk.label | lower }}">
+        <div class="scale-track"><span class="scale-fill {{ risk.level }}" style="width: {{ risk.score }}%;"></span>
+            <i style="left: {{ risk.thresholds.medium }}%;"></i><i style="left: {{ risk.thresholds.high }}%;"></i></div>
+        <div class="scale-names">
+            <span style="width: {{ risk.thresholds.medium }}%;" {% if risk.level == 'CLEAN' %}class="now"{% endif %}>Low</span>
+            <span style="width: {{ risk.thresholds.high - risk.thresholds.medium }}%;" {% if risk.level == 'SUSPICIOUS' %}class="now"{% endif %}>Medium</span>
+            <span {% if risk.level == 'MALICIOUS' %}class="now"{% endif %}>High</span>
+        </div>
+    </div>
+    <p class="score-why">
+        {% if main %}{{ 'Main reasons' if main | length > 1 else 'Main reason' }}:
+            {% for f in main[:3] %}{{ f.source }}{% if not loop.last %}, {% endif %}{% endfor %}{% if main | length > 3 %} and {{ main | length - 3 }} more{% endif %}.
+            <a class="related-link" href="#why" data-no-export>See why</a>
+        {% else %}No source reported anything bad. That is not proof it is safe.{% endif %}
+    </p>
+{% endif %}

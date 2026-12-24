@@ -1,0 +1,19 @@
+{# One row of "Well-known sites". Rendered in the page and returned by /soc/triage/enrich when a lookup finds nothing bad. #}
+<tr class="known-row" data-type="{{ r.type }}" data-value="{{ r.value }}"
+    data-copy="{{ r.type_label }} | {{ r.defanged }} | {{ r.about }}">
+    <td><span class="sync-value-mono file-name">{{ r.defanged }}</span>{% if r.count > 1 %} <span class="text-muted" title="Times it appears in the pasted text">×{{ r.count }}</span>{% endif %}
+        {% if r.roles %}<div class="text-muted">{{ r.roles | join(', ') }}</div>{% endif %}</td>
+    <td>{% if r.enriched %}<div>Looked up: {{ 'looks clean' if r.level == 'CLEAN' else 'nothing known about it' }}{% if r.score is not none %} ({{ r.score }}/100){% endif %}</div>{% endif %}
+        <div class="{{ 'text-muted' if r.enriched }}">{{ r.about }}</div></td>
+    <td>
+        <div class="row-actions">
+            {% if not r.enriched %}
+                <button type="button" class="btn-secondary btn-go" data-needs="internet" onclick="enrichRow(this)"
+                        title="Live lookup in VirusTotal, OTX, abuse.ch… (1 VirusTotal call). If anything bad is found, it moves to Indicators">Enrich</button>
+            {% else %}
+                <a class="btn-secondary" href="/?ioc={{ r.value | urlencode }}" data-inspect="Quick Lookup" data-inspect-title="{{ r.value }}" title="Full lookup details">Details</a>
+            {% endif %}
+            <button type="button" class="btn-secondary" data-copy-value="{{ r.value }}" onclick="copyText(this, this.dataset.copyValue)" title="Copy it (not defanged)">Copy</button>
+        </div>
+    </td>
+</tr>

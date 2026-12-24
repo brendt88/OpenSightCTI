@@ -7,17 +7,22 @@
     <title>{% block title %}OpenSightCTI{% endblock %}</title>
     <script>if (localStorage.getItem('cti-rail') === 'collapsed') document.documentElement.classList.add('rail-collapsed');</script>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/app.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/header.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/trial.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/report.css') }}">
     {% block head %}{% endblock %}
-</head>
+{% if kept_code %}    <meta name="kept-code" content="{{ kept_code }}">
+{% endif %}</head>
 <body{% block body_attrs %}{% endblock %}>
 {# Two modes over the same data: Threat Intel (research & collection) and SOC (alert triage).
    Shared pages (Quick Lookup, Library, CVE) keep whichever mode the analyst chose last. #}
 {% set soc_pages = ['triage', 'email', 'decode'] %}
-{% set ti_pages = ['report', 'extract', 'sources', 'collectors'] %}
+{% set ti_pages = ['dashboard', 'report', 'extract', 'sources', 'collectors'] %}
 {% set mode = 'soc' if active_page in soc_pages else ('ti' if active_page in ti_pages else (request.cookies.get('cti_mode') or 'ti')) %}
 {% set ti_nav = [
     ('Investigate', [
-        ('lookup', '/' ~ (('?ioc=' ~ submitted_value | urlencode) if submitted_value else ''), 'Quick Lookup', 'Enrich one indicator across every source', 'search'),
+        ('dashboard', '/dashboard', 'Dashboard', 'What is new in the sources you follow', 'dashboard'),
+        ('lookup', '/' ~ (('?ioc=' ~ submitted_value | urlencode) if submitted_value and active_page != 'lookup' else ''), 'Quick Lookup', 'Enrich one indicator across every source', 'search'),
         ('report', '/report' ~ (('?ioc=' ~ submitted_value | urlencode) if submitted_value else ''), 'AI Report', 'Draft a CTI report from cached telemetry (Gemini)', 'report'),
         ('extract', '/extract', 'Bulk Extract', 'Paste a report: pull out and triage every indicator', 'extract'),
     ]),
@@ -36,19 +41,19 @@
         ('decode', '/soc/decode', 'Decoder', 'Reveal hidden commands: PowerShell -Enc, Base64, hex, gzip…', 'decode'),
     ]),
     ('Shared intelligence', [
-        ('lookup', '/' ~ (('?ioc=' ~ submitted_value | urlencode) if submitted_value else ''), 'Quick Lookup', 'Enrich one indicator across every source', 'search'),
+        ('lookup', '/' ~ (('?ioc=' ~ submitted_value | urlencode) if submitted_value and active_page != 'lookup' else ''), 'Quick Lookup', 'Enrich one indicator across every source', 'search'),
         ('library', '/library', 'Library', 'Search every collected article, post and file', 'library'),
     ]),
 ] %}
 {% set nav = soc_nav if mode == 'soc' else ti_nav %}
-{% set page_names = {'triage': 'Alert Triage', 'email': 'Email Analyser', 'decode': 'Decoder', 'lookup': 'Quick Lookup', 'report': 'AI Report', 'extract': 'Bulk Extract', 'library': 'Library',
+{% set page_names = {'dashboard': 'Dashboard', 'triage': 'Alert Triage', 'email': 'Email Analyser', 'decode': 'Decoder', 'lookup': 'Quick Lookup', 'report': 'AI Report', 'extract': 'Bulk Extract', 'library': 'Library',
                      'sources': 'Sources', 'collectors': 'Collection'} %}
 {% set quota_pct = ((daily_used or 0) * 100 / (daily_limit or 1)) | round | int %}
 
 <div class="app-shell">
     <!-- LEFT NAVIGATION RAIL -->
     <nav class="rail" aria-label="Main navigation">
-        <a class="rail-brand" href="{{ '/soc/triage' if mode == 'soc' else '/' }}" title="OpenSightCTI">
+        <a class="rail-brand" href="{{ '/soc/triage' if mode == 'soc' else '/dashboard' }}" title="OpenSightCTI">
             <span class="rail-logo" aria-hidden="true">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
             </span>
@@ -70,6 +75,7 @@
                        {% if active_page == key %}aria-current="page"{% endif %}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                             {% if icon == 'triage' %}<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/>
+                            {% elif icon == 'dashboard' %}<rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>
                             {% elif icon == 'email' %}<path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/>
                             {% elif icon == 'decode' %}<rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>
                             {% elif icon == 'search' %}<circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
@@ -95,7 +101,12 @@
         <!-- TOP OMNI-BAR -->
         <header class="topbar">
             <div class="topbar-progress" id="topbar-progress" aria-hidden="true"></div>
-            <div class="topbar-page{% if active_page != 'lookup' %} topbar-page-only{% endif %}">{{ page_names.get(active_page, 'Workbench') }}</div>
+            <h1 class="topbar-page{% if active_page != 'lookup' %} topbar-page-only{% endif %}">
+                {#- The page name goes back to the empty page. It turns into a button once there is something to clear. #}
+                {%- set home = {'lookup': '/', 'triage': '/soc/triage', 'email': '/soc/email', 'decode': '/soc/decode'}.get(active_page, '/' ~ active_page) %}
+                {%- set filled = request.method == 'POST' or request.path != home or request.args.keys() | reject('equalto', 'notice') | list %}
+                {%- if filled %}<a class="page-back" href="{{ home }}" title="Clear this page and start again">{{ page_names.get(active_page, 'Workbench') }}</a>
+                {%- else %}{{ page_names.get(active_page, 'Workbench') }}{% endif %}</h1>
             {# The lookup bar belongs to Quick Lookup and CVE pages only. Other pages have their own input, and two boxes confuse. #}
             {% if active_page == 'lookup' %}
             <form class="omni" method="POST" action="/" id="omni-form" role="search"
@@ -111,19 +122,18 @@
                 <button type="button" class="btn-secondary omni-alt" onclick="omniLibrary()" title="Full-text search of collected articles and posts (no API calls)">Search Library</button>
             </form>
             {% endif %}
-            <div class="topbar-status" id="omni-status" role="status" aria-live="polite" hidden>
-                <span class="spinner" aria-hidden="true"></span><span id="omni-status-text">Working…</span>
-                <span id="omni-status-timer" class="loading-timer">0s</span>
-            </div>
             {% include "_connection.html" %}
             <button type="button" class="help-btn" id="tour-btn" onclick="startTour()" title="Show me how this page works" aria-label="Show me how this page works">?</button>
             <div class="quota-pill {{ 'quota-danger' if quota_pct >= 90 else ('quota-warn' if quota_pct >= 70 else '') }}"
                  title="VirusTotal daily budget used. Cached lookups (24 h) and everything collected locally cost nothing.">
-                <span class="quota-dot" aria-hidden="true"></span>
                 <span>VT {{ daily_used }}/{{ daily_limit }}</span>
                 <span class="quota-bar" aria-hidden="true"><span style="width: {{ [quota_pct, 100] | min }}%;"></span></span>
             </div>
         </header>
+        <div class="topbar-status" id="omni-status" role="status" aria-live="polite" hidden>
+            <span class="spinner" aria-hidden="true"></span><span id="omni-status-text">Working…</span>
+            <span id="omni-status-timer" class="loading-timer">0s</span>
+        </div>
 
         <div class="container">
             <div class="conn-banner only-offline" role="status">
@@ -134,22 +144,25 @@
                 <strong>The internet looks unreachable.</strong> Live lookups will fail until it is back. Offline mode uses your saved data without errors.
                 <button type="button" class="btn-secondary" onclick="setConnection('offline')">Switch to offline</button>
             </div>
+            {% if kept_gone %}<div class="notice-banner">This result is no longer in memory: the app was restarted, or it is over 12 hours old. Paste it again.</div>{% endif %}
             {% block content %}{% endblock %}
         </div>
     </div>
 </div>
 
+{% if refresh_url %}<script>history.replaceState(history.state, '', {{ refresh_url | tojson }});   // refreshing asks nothing and shows this page again</script>{% endif %}
 <!-- RIGHT-HAND INSPECTOR DRAWER (preview a document / CVE without leaving the page) -->
 <div class="drawer-scrim" id="drawer-scrim" onclick="closeInspector()" hidden></div>
 <aside class="drawer" id="inspector" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true">
     <header class="drawer-head">
-        <div style="min-width: 0;">
+        <button type="button" class="page-back" id="drawer-back" onclick="inspectorBack()" hidden>Back</button>
+        <div class="drawer-names">
             <div class="ioc-eyebrow" id="drawer-eyebrow">Preview</div>
             <div class="drawer-title" id="drawer-title"></div>
         </div>
         <div class="header-actions">
-            <a class="btn-secondary" id="drawer-open" href="#">Open full page ↗</a>
-            <button type="button" class="btn-secondary" onclick="closeInspector()" aria-label="Close preview">Close ✕</button>
+            <a class="btn-secondary" id="drawer-open" href="#" target="_blank" rel="noopener">Open full page ↗</a>
+            <button type="button" class="btn-secondary" onclick="closeInspector()" aria-label="Close preview">Close</button>
         </div>
     </header>
     <div class="drawer-body" id="drawer-body"></div>
@@ -199,52 +212,20 @@
         }
         if (e.key === 'Escape') closeInspector();
     });
-
-    // ---- Inspector drawer: any link with data-inspect previews the page it points to ----
-    let inspectorReturnFocus = null;
-    async function openInspector(url, title, eyebrow) {
-        const drawer = document.getElementById('inspector');
-        const body = document.getElementById('drawer-body');
-        inspectorReturnFocus = document.activeElement;
-        document.getElementById('drawer-title').textContent = title || '';
-        document.getElementById('drawer-eyebrow').textContent = eyebrow || 'Preview';
-        document.getElementById('drawer-open').href = url;
-        body.innerHTML = '<div class="drawer-loading"><span class="spinner"></span> Loading…</div>';
-        document.getElementById('drawer-scrim').hidden = false;
-        drawer.classList.add('open');
-        drawer.setAttribute('aria-hidden', 'false');
-        drawer.querySelector('.drawer-head button').focus({ preventScroll: true });
-        try {
-            const resp = await fetch(url, { headers: { 'X-Requested-With': 'inspector' } });
-            const doc = new DOMParser().parseFromString(await resp.text(), 'text/html');
-            const main = doc.querySelector('main');
-            if (!main) throw new Error('nothing to preview');
-            main.querySelectorAll('script, form').forEach((el) => el.remove());
-            main.querySelectorAll('[onclick]').forEach((el) => el.removeAttribute('onclick'));
-            main.style.marginTop = '0';
-            body.replaceChildren(document.importNode(main, true));
-        } catch (err) {
-            body.innerHTML = '<p class="query-hint">Could not load the preview. Use “Open full page”.</p>';
-        }
-    }
-    function closeInspector() {
-        const drawer = document.getElementById('inspector');
-        if (!drawer.classList.contains('open')) return;
-        drawer.classList.remove('open');
-        drawer.setAttribute('aria-hidden', 'true');
-        document.getElementById('drawer-scrim').hidden = true;
-        if (inspectorReturnFocus) inspectorReturnFocus.focus({ preventScroll: true });
-    }
-    document.addEventListener('click', (e) => {
-        const link = e.target.closest('[data-inspect]');
-        if (!link || e.ctrlKey || e.metaKey || e.shiftKey || e.button !== 0) return;   // modified clicks open normally
-        e.preventDefault();
-        openInspector(link.getAttribute('href'), link.dataset.inspectTitle || link.textContent.trim(), link.dataset.inspect);
-    });
 </script>
+<dialog class="app-dialog" id="ask" aria-labelledby="ask-text">
+    <p class="ask-text" id="ask-text"></p>
+    <div class="dialog-actions">
+        <button type="button" class="btn-secondary" id="ask-no" data-close>Cancel</button>
+        <button type="button" class="btn-secondary btn-remove" id="ask-yes">Yes</button>
+    </div>
+</dialog>
 <div class="gate-toast" id="gate-toast" role="alert" hidden></div>
+<script src="{{ url_for('static', filename='js/ask.js') }}"></script>
 <script src="{{ url_for('static', filename='js/connection.js') }}"></script>
+<script src="{{ url_for('static', filename='js/panel.js') }}"></script>
 {% block scripts %}{% endblock %}
+<script src="{{ url_for('static', filename='js/report.js') }}"></script>
 <script src="{{ url_for('static', filename='js/tour.js') }}" defer></script>
 </body>
 </html>

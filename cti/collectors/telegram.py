@@ -17,13 +17,16 @@ class TelegramCollector(Collector):
     def on_manual_run(self):
         telegram.mark_all_due()
 
+    def due_ids(self):
+        return {s["id"] for s in telegram.due_channels()}
+
     def run(self, ctx):
         telegram.ensure_seeded()
         channels = telegram.due_channels()
         if not channels:
             return "No channels due"
         checked = failed = new = iocs = unavailable = waiting = 0
-        for ch in channels:
+        for ch in ctx.each(channels):
             if not ctx.time_left():
                 waiting += 1
                 telegram.mark_due(ch["id"])

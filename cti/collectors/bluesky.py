@@ -17,6 +17,9 @@ class BlueskyCollector(Collector):
     def on_manual_run(self):
         bluesky.mark_all_due()
 
+    def due_ids(self):
+        return {s["id"] for s in bluesky.due_sources()}
+
     def run(self, ctx):
         bluesky.ensure_seeded()
         sources = bluesky.due_sources()
@@ -24,7 +27,7 @@ class BlueskyCollector(Collector):
             return "No accounts or searches due"
         checked = failed = new = iocs = waiting = 0
         login_problem = None
-        for s in sources:
+        for s in ctx.each(sources):
             if not ctx.time_left():
                 waiting += 1
                 bluesky.mark_due(s["id"])

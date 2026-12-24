@@ -1,19 +1,17 @@
 {% extends "_layout.html" %}
+{% from "_source_badge.html" import source_badge %}
 
 {% block title %}{{ p.cve }} · OpenSightCTI{% endblock %}
-
 {% macro exploit_table(rows, limit) %}
     <div class="table-wrap">
-        <table>
+        <table class="exploit-table">
             <thead><tr><th>Name</th><th>Details</th><th>Date</th></tr></thead>
             <tbody>
                 {% for e in rows %}
-                <tr class="{{ 'hidden-row exploit-extra' if loop.index > limit }}">
-                    <td style="word-break: break-word;">
-                        {% if e.url %}<a class="related-link" href="{{ e.url }}" target="_blank" rel="noopener noreferrer">{{ e.title }} ↗</a>{% else %}{{ e.title }}{% endif %}
-                    </td>
-                    <td class="text-muted" style="white-space: nowrap;">{{ e.detail or '' }}</td>
-                    <td class="sync-value-mono text-muted" style="white-space: nowrap;">{{ e.published or '—' }}</td>
+                <tr class="{{ 'hidden-row extra-row' if loop.index > limit }}">
+                    <td>{% if e.url %}<a class="related-link" href="{{ e.url }}" target="_blank" rel="noopener noreferrer">{{ e.title }} ↗</a>{% else %}{{ e.title }}{% endif %}</td>
+                    <td>{{ e.detail or '' }}</td>
+                    <td>{{ e.published or '—' }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -21,121 +19,110 @@
     </div>
 {% endmacro %}
 
-{% from "_source_badge.html" import source_badge %}
 {% block content %}
-
     {% set ex = p.exploits %}
     {% set info = p.info %}
+    {% set cvss = info.cvss if info.cvss is number else none %}
     <main class="workbench-card">
-        <div class="workbench-header">
-            <div style="min-width: 0;">
-                <div class="ioc-eyebrow">Vulnerability{% if info.published %} · published {{ info.published }}{% endif %}{% if info.cwe %} · {{ info.cwe }}{% endif %}</div>
-                <div class="ioc-title">{{ p.cve }}
-                    {% if p.kev and p.kev.ransomware %}<span class="kev-badge ransom">KEV · RANSOMWARE</span>
-                    {% elif p.kev %}<span class="kev-badge">KEV</span>{% endif %}
+        <div class="verdict-header">
+            <div class="verdict-score {{ 'UNKNOWN' if cvss is none or cvss < 7 else 'MALICIOUS' if cvss >= 9 else 'SUSPICIOUS' }}">
+                <span class="verdict-num">{{ cvss if cvss is not none else '—' }}</span>
+                <span class="verdict-label">{{ 'CVSS ' ~ (info.severity or 'score') | lower if cvss is not none else 'No CVSS score' }}</span>
+            </div>
+            <div class="verdict-main">
+                <div class="ioc-title">{{ p.cve }}</div>
+                {% if p.kev %}<div class="cve-name">{% if p.kev.vendor | lower not in p.kev.name | lower %}{{ p.kev.vendor }} {{ p.kev.product }}: {% endif %}{{ p.kev.name }}</div>{% endif %}
+                <div class="verdict-meta">
+                    <span>Vulnerability</span>
+                    {% if info.published %}<span>Published {{ info.published }}</span>{% endif %}
+                    {% if info.cwe %}<span title="Type of weakness">{{ info.cwe }}</span>{% endif %}
                 </div>
-                {% if p.kev %}<div class="collector-desc">{{ p.kev.vendor }} {{ p.kev.product }}: {{ p.kev.name }}</div>{% endif %}
             </div>
             <div class="header-actions">
                 <a class="btn-secondary" href="https://nvd.nist.gov/vuln/detail/{{ p.cve }}" target="_blank" rel="noopener noreferrer">NVD ↗</a>
-                <a class="btn-secondary" href="/library?q={{ p.cve | urlencode }}">Search Library</a>
+                <a class="btn-secondary" href="/library?q={{ p.cve | urlencode }}" title="Articles and posts that mention it">Library</a>
+                {% set export_page = 'CVE' %}{% set export_subject = p.cve %}
+                {% include "_export_button.html" %}
             </div>
         </div>
 
         <div class="metrics-strip">
             <div class="metric-cell">
-                <div class="metric-label">CVSS</div>
-                <div class="metric-val mono {% if info.cvss and info.cvss >= 9 %}text-danger{% elif info.cvss and info.cvss >= 7 %}text-warn{% endif %}">
-                    {% if info.cvss is not none and info.cvss != '' %}{{ info.cvss }} <span class="text-muted" style="font-size: 0.75rem;">{{ (info.severity or '') | lower }}</span>{% else %}N/A{% endif %}
-                </div>
+                <div class="metric-label">Exploited (CISA KEV)</div>
+                <div class="metric-val {{ 'text-danger' if p.kev }}">{% if p.kev %}Yes, since <span class="nowrap">{{ p.kev.date_added }}</span>{% else %}Not listed{% endif %}</div>
+                {% if p.kev and p.kev.ransomware %}<div class="metric-sub">Used in ransomware attacks</div>{% endif %}
             </div>
             <div class="metric-cell">
-                <div class="metric-label">Exploited in the wild (CISA KEV)</div>
-                <div class="metric-val {{ 'text-danger' if p.kev else 'text-muted' }}">
-                    {% if p.kev %}Yes, since {{ p.kev.date_added }}{% else %}Not listed{% endif %}
-                </div>
-            </div>
-            <div class="metric-cell">
-                <div class="metric-label">EPSS (30-day exploitation probability)</div>
-                <div class="metric-val mono {% if p.epss.epss is number and p.epss.epss >= 0.1 %}text-warn{% endif %}">
-                    {% if p.epss.epss is number %}{{ '%.1f' | format(p.epss.epss * 100) }}%
-                        <span class="text-muted" style="font-size: 0.75rem;">{{ '%.0f' | format(p.epss.percentile * 100) }}th pct</span>
-                    {% else %}N/A{% endif %}
-                </div>
+                <div class="metric-label">Chance of attack in 30 days (EPSS)</div>
+                <div class="metric-val {{ 'text-warn' if p.epss.epss is number and p.epss.epss >= 0.1 }}">{% if p.epss.epss is number %}{{ '%.1f' | format(p.epss.epss * 100) }}%{% else %}Not available{% endif %}</div>
+                {% if p.epss.epss is number and p.epss.percentile is number %}<div class="metric-sub">Higher than {{ (p.epss.percentile * 100) | int }}% of CVEs</div>{% endif %}
             </div>
             <div class="metric-cell">
                 <div class="metric-label">Public exploit</div>
-                <div class="metric-val {% if ex and ex.maturity == 'weaponized' %}text-danger{% elif ex and ex.maturity in ('verified exploit', 'public PoC') %}text-warn{% else %}text-muted{% endif %}">
-                    {% if not exploit_data_loaded %}not downloaded yet{% elif ex %}{{ ex.maturity }}{% else %}none known{% endif %}
+                <div class="metric-val {% if ex and ex.maturity == 'weaponized' %}text-danger{% elif ex and ex.maturity in ('verified exploit', 'public PoC') %}text-warn{% endif %}">
+                    {%- if not exploit_data_loaded %}Not downloaded yet{% elif ex %}{{ ex.maturity[0] | upper }}{{ ex.maturity[1:] }}{% else %}None known{% endif -%}
                 </div>
-            </div>
-            <div class="metric-cell">
-                <div class="metric-label">Collected mentions</div>
-                <div class="metric-val mono">{{ p.mentions | length }}</div>
+                {% if ex %}<div class="metric-sub">{% for key in ('metasploit', 'exploitdb', 'github_poc', 'nuclei') if ex.sources.get(key) %}{{ p.exploit_sources[key].label }}{% if not loop.last %}, {% endif %}{% endfor %}</div>{% endif %}
             </div>
         </div>
 
-        {% for err in p.errors %}<div class="query-hint text-warn" style="margin: 0 0 8px;">{{ err }}</div>{% endfor %}
+        {% if p.errors %}<div class="plain-notice">{% for err in p.errors %}<div>{{ err }}</div>{% endfor %}</div>{% endif %}
 
-        <section class="card-section">
+        <section class="cve-about">
             <h2 class="section-heading">Description</h2>
             {% if info.description %}
-                <p style="margin: 0; line-height: 1.6;">{{ info.description }}</p>
+                <p>{{ info.description }}</p>
                 <div class="collector-desc">Source: {{ info.description_source or 'unknown' }}{% if info.vector %} · <span class="sync-value-mono">{{ info.vector }}</span>{% endif %}</div>
             {% else %}
-                <p class="query-hint" style="margin: 0;">No description available offline, and NVD could not be reached.</p>
+                <p class="text-muted">No description is saved, and NVD did not provide one.</p>
             {% endif %}
         </section>
 
-        <section class="card-section">
-            <h2 class="section-heading">Public exploits</h2>
-            {% if not exploit_data_loaded %}
-                <p class="query-hint" style="margin: 0;">The exploit datasets have not been downloaded yet. They load automatically after the app starts (Collection page → Exploit intelligence).</p>
-            {% elif not ex %}
-                <p class="query-hint" style="margin: 0;">No public exploit in Metasploit, Exploit-DB, PoC-in-GitHub or Nuclei. That lowers, but does not remove, the risk: private and commercial exploits are not covered.</p>
-            {% else %}
-                {% for key in ('metasploit', 'exploitdb', 'github_poc', 'nuclei') %}
-                    {% if ex.sources.get(key) %}
+        <div class="split-workspace cve-split">
+            <section class="pane-left" id="exploits">
+                <h2 class="section-heading">Public exploits</h2>
+                {% if not exploit_data_loaded %}
+                    <p class="query-hint">The exploit lists have not been downloaded yet. They load after the app starts. See Exploit intelligence on the <a href="/collectors">Collection page</a>.</p>
+                {% elif not ex %}
+                    <p class="query-hint">None in Metasploit, Exploit-DB, PoC-in-GitHub or Nuclei. Private and commercial exploits are not covered, so some risk remains.</p>
+                {% else %}
+                    {% for key in ('metasploit', 'exploitdb', 'github_poc', 'nuclei') if ex.sources.get(key) %}
                         {% set rows = ex.sources[key] %}
-                        <div class="signal-group" {% if loop.first %}style="margin-top: 0;"{% endif %}>
-                            <div class="table-toolbar" style="margin-bottom: 6px;">
-                                <span class="metric-label">{{ p.exploit_sources[key].label }} ({{ rows | length }}) · {{ p.exploit_sources[key].desc }}</span>
-                            </div>
+                        <div class="exploit-group">
+                            <h3>{{ p.exploit_sources[key].label }} <span>{{ rows | length }}</span> <span class="exploit-desc">{{ p.exploit_sources[key].desc }}</span></h3>
                             {% if key == 'github_poc' %}
-                                <div class="query-hint text-warn" style="margin: 0 0 8px;">
-                                    Unverified. Some “PoC” repositories are fake, and some are malware aimed at the researchers who run them. Read the code; never run it outside an isolated sandbox.
-                                </div>
+                                <p class="plain-notice">Unverified. Some of these are fake, and some are malware aimed at the researchers who run them. Read the code, and never run it outside an isolated sandbox.</p>
                             {% endif %}
-                            {{ exploit_table(rows, 15) }}
-                            {% if rows | length > 15 %}
-                                <button type="button" class="btn-secondary" style="margin-top: 8px;"
-                                        onclick="this.parentElement.querySelectorAll('.exploit-extra').forEach(r => r.classList.remove('hidden-row')); this.remove();">
-                                    Show all {{ rows | length }}
-                                </button>
+                            {{ exploit_table(rows, 10) }}
+                            {% if rows | length > 10 %}
+                                <button type="button" class="btn-secondary show-all"
+                                        onclick="this.parentElement.querySelectorAll('.extra-row').forEach(r => r.classList.remove('hidden-row')); this.remove();">Show all {{ rows | length }}</button>
                             {% endif %}
                         </div>
-                    {% endif %}
-                {% endfor %}
-            {% endif %}
-        </section>
+                    {% endfor %}
+                {% endif %}
+            </section>
 
-        <section class="card-section">
-            <h2 class="section-heading">Mentioned in collected sources ({{ p.mentions | length }})</h2>
-            {% for m in p.mentions %}
-                <div class="doc-row">
-                    <div class="doc-head">
+            <section class="pane-right">
+                <h2 class="section-heading">Mentioned in your sources{% if p.mentions %} <span class="heading-count">{{ p.mentions | length }}</span>{% endif %}</h2>
+                {% for m in p.mentions %}
+                    <div class="doc-row {{ 'hidden-row extra-row' if loop.index > 10 }}">
                         <a class="doc-title" href="/library/{{ m.id }}" data-inspect="Collected article">{{ m.title or '(untitled)' }}</a>
-                        {% if m.url %}<a class="related-link" href="{{ m.url }}" target="_blank" rel="noopener noreferrer">↗</a>{% endif %}
+                        <div class="doc-meta">
+                            {{ source_badge(m.source) }}
+                            <a href="/library?source={{ m.source | urlencode }}">{{ labels.get(m.source, m.source) }}</a>
+                            <span class="text-muted">{{ (m.published_at or '')[:10] or (m.fetched_at | utc) }}</span>
+                            {% if m.url %}<a href="{{ m.url }}" target="_blank" rel="noopener noreferrer">Original ↗</a>{% endif %}
+                        </div>
                     </div>
-                    <div class="doc-meta">
-                        {{ source_badge(m.source) }}
-                        <a class="sync-value-mono" href="/library?source={{ m.source | urlencode }}">{{ labels.get(m.source, m.source) }}</a>
-                        <span class="text-muted">· {{ (m.published_at or '')[:10] or (m.fetched_at | utc) }}</span>
-                    </div>
-                </div>
-            {% else %}
-                <p class="query-hint" style="margin: 0;">No collected article or IOC repository mentions this CVE yet.</p>
-            {% endfor %}
-        </section>
+                {% else %}
+                    <p class="query-hint">No collected article or IOC repository mentions this CVE yet.</p>
+                {% endfor %}
+                {% if p.mentions | length > 10 %}
+                    <button type="button" class="btn-secondary show-all"
+                            onclick="this.parentElement.querySelectorAll('.extra-row').forEach(r => r.classList.remove('hidden-row')); this.remove();">Show all {{ p.mentions | length }}</button>
+                {% endif %}
+            </section>
+        </div>
     </main>
 {% endblock %}

@@ -5,13 +5,12 @@
 <section class="card-section" id="export-panel">
     <div class="table-toolbar">
         <h2 class="section-heading" style="margin: 0;" data-nav="Ticket &amp; export">Ticket &amp; export</h2>
-        <span class="query-hint" style="margin: 0;">Built from the results above as they are now (enrichments included). Nothing is stored or sent anywhere.</span>
     </div>
     <div class="export-controls">
         <label class="export-field export-wide">Title
             <input type="text" id="exp-title" value="{{ export_ctx.title }}" maxlength="150">
         </label>
-        <label class="export-field">Analyst verdict
+        <label class="export-field" title="True positive: a real attack. Benign true positive: real, but allowed (a test, an admin task). False positive: the alert was wrong.">Your verdict
             <select id="exp-verdict">
                 <option value="undecided">Not decided yet</option>
                 <option value="true_positive">True positive</option>
@@ -26,14 +25,14 @@
                 {% for s in ['Critical', 'High', 'Medium', 'Low', 'Informational'] %}<option{% if s == default_sev %} selected{% endif %}>{{ s }}</option>{% endfor %}
             </select>
         </label>
-        <label class="export-field">Hunt lookback
+        <label class="export-field" title="How far back the ready-made searches for Defender, Sentinel and Splunk look">Search logs from the last
             <select id="exp-lookback"><option value="24h">24 hours</option><option value="7d" selected>7 days</option>
                 <option value="30d">30 days</option><option value="90d">90 days</option></select>
         </label>
-        <label class="export-check"><input type="checkbox" id="exp-unknown"> include unknown indicators</label>
+        <label class="export-check check-label" title="Also put the indicators nobody has a verdict on into the ticket and the searches"><input type="checkbox" id="exp-unknown">Include unknown indicators</label>
         {% if export_ctx.asset is defined %}
         <div class="export-asset">
-            <div class="export-asset-head">Affected host &amp; user <span class="query-hint" style="margin: 0;">Filled in from the alert where found; edit or clear. Adds "what this host / user did" queries. Stays on this machine.</span></div>
+            <div class="export-asset-head">Affected host and user <span class="query-hint" style="margin: 0;">Filled in from the alert where found. Edit or clear them. They add searches for what this host and user did, and never leave this computer.</span></div>
             <label class="export-field">Host<input type="text" id="exp-host" value="{{ export_ctx.asset.host }}" placeholder="e.g. WKS-FIN-017" maxlength="120"></label>
             <label class="export-field">User<input type="text" id="exp-user" value="{{ export_ctx.asset.user }}" placeholder="e.g. CORP\j.tan" maxlength="120"></label>
             <label class="export-field">Internal IP<input type="text" id="exp-ip" value="{{ export_ctx.asset.ip }}" placeholder="e.g. 10.20.4.17" maxlength="45"></label>

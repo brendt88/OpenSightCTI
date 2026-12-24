@@ -4,67 +4,49 @@
 
 {% block content %}
     <section class="query-panel" aria-label="Paste encoded content">
-        <div class="panel-title">Decoder</div>
         <form method="POST" action="/soc/decode" id="decode-form">
+            {% if d %}{% set lines = text.strip().splitlines() | length %}<details class="pasted"{% if not (d.layers or d.behaviours) %} open{% endif %}><summary>Pasted text <span>{{ lines }} line{{ '' if lines == 1 else 's' }}. Open to edit it and decode again</span></summary>{% endif %}
             <textarea name="text" id="decode-text" class="extract-textarea" style="min-height: 150px;" spellcheck="false" required
                       placeholder="Paste a command line, script or alert with encoded content: PowerShell -Enc, Base64, hex, %-encoding, 'ht'+'tp' concatenation…">{{ text }}</textarea>
             <div class="form-row" style="margin-top: 10px; align-items: center;">
                 <button type="submit" class="btn-primary">Decode</button>
-                <button type="button" class="btn-secondary" onclick="loadExample()">Try an example</button>
+                {% if not d %}<button type="button" class="btn-secondary" onclick="loadExample()">Use an example</button>{% endif %}
             </div>
+            {% if d %}</details>{% endif %}
         </form>
-        <div class="query-hint">
-            Text processing only: nothing is executed, downloaded or stored. Nested layers (Base64 inside Base64, compressed payloads)
-            are followed automatically. Alert Triage runs this too, so hidden indicators get a verdict there.
-        </div>
+        {% if not d %}<div class="query-hint">Text is only read: nothing is run, downloaded or saved to disk.</div>{% endif %}
     </section>
 
     {% if d %}
         <main class="workbench-card">
-            <section class="card-section">
+            {% set deep = d.layers | map(attribute='depth') | max if d.layers else 0 %}
+            <div class="workbench-header">
+                <div>
+                    <div class="ioc-title doc-page-title">{% if d.behaviours %}{{ d.behaviours | length }} attacker behaviour{{ '' if d.behaviours | length == 1 else 's' }} found{% elif d.layers %}Decoded, nothing harmful recognised{% else %}Nothing encoded found{% endif %}</div>
+                    <div class="collector-desc">{% if d.layers %}{{ d.layers | length }} hidden piece{{ '' if d.layers | length == 1 else 's' }} decoded, up to {{ deep }} layer{{ '' if deep == 1 else 's' }} deep{% else %}Recognised: PowerShell -EncodedCommand, Base64, gzip and deflate inside Base64, plain hex, \x and \u escapes, HTML entities, %-encoding, [char] codes, joined strings, backtick or caret escapes, and links in ROT13, written backwards or with a disguised IP address.{% endif %}</div>
+                </div>
                 {% if d.layers or d.behaviours %}
-                    <div class="table-toolbar">
-                        <div class="query-hint" style="margin: 0;">
-                            {{ d.layers | length }} decoded piece{{ '' if d.layers | length == 1 else 's' }}{% if d.layers %}, up to {{ d.layers | map(attribute='depth') | max }} layer{{ '' if d.layers | map(attribute='depth') | max == 1 else 's' }} deep{% endif %}
-                            · {{ d.behaviours | length }} behaviour{{ '' if d.behaviours | length == 1 else 's' }} flagged
-                        </div>
-                        <form method="POST" action="/soc/triage" style="margin: 0;">
-                            <input type="hidden" name="text" value="{{ text }}">
-                            <button type="submit" class="btn-primary" style="height: 32px;"
-                                    title="Get a verdict for every indicator, including the ones that were hidden">Triage the indicators</button>
-                        </form>
-                    </div>
-                {% else %}
-                    <p class="query-hint">Nothing encoded found. Recognised: PowerShell -EncodedCommand, Base64 (40+ characters, or inside
-                        FromBase64String), gzip/deflate inside Base64, \x hex escapes, plain hex, %-encoding, string concatenation and
-                        backtick/caret escapes.</p>
+                <div class="header-actions">
+                    <form method="POST" action="/soc/triage" target="_blank" style="margin: 0;">
+                        <input type="hidden" name="text" value="{{ text }}">
+                        <button type="submit" class="btn-primary" title="Get a verdict for every indicator, including the ones that were hidden">Triage the indicators</button>
+                    </form>
+                    {% set export_page = 'Decoder' %}{% set export_subject = '' %}
+                    {% include "_export_button.html" %}
+                </div>
                 {% endif %}
-            </section>
+            </div>
             {% if d.layers or d.behaviours %}
                 {% set collapse_layers = false %}
                 {% include "_decoded.html" %}
             {% endif %}
         </main>
     {% else %}
-        <section class="welcome" style="margin-top: 0;">
-            <div class="welcome-grid">
-                <div class="welcome-card">
-                    <span class="welcome-icon wi-blue" aria-hidden="true">1</span>
-                    <span class="welcome-card-title">Attackers hide their commands</span>
-                    <span class="welcome-card-desc">An EDR alert often shows only <code>powershell -Enc SQBFAFgA…</code>. The download URL is inside that blob, out of sight of filters.</span>
-                </div>
-                <div class="welcome-card">
-                    <span class="welcome-icon wi-amber" aria-hidden="true">2</span>
-                    <span class="welcome-card-title">Peel back every layer</span>
-                    <span class="welcome-card-desc">Each layer is decoded in turn (Base64, UTF-16, gzip, hex…) until readable text appears, and every step is shown.</span>
-                </div>
-                <div class="welcome-card">
-                    <span class="welcome-icon wi-green" aria-hidden="true">3</span>
-                    <span class="welcome-card-title">See what it does</span>
-                    <span class="welcome-card-desc">Download-and-run, hidden windows, persistence, Defender tampering: flagged in plain words and mapped to MITRE ATT&amp;CK.</span>
-                </div>
-            </div>
-        </section>
+        <h2 class="section-heading">How it works</h2>
+        <dl class="start-list">
+            <div><dt>Unpacks</dt><dd>PowerShell -Enc, Base64, hex, %-encoding, gzip, joined strings, HTML and unicode codes, backwards or ROT13 links, disguised IP addresses, and any of these inside each other.</dd></div>
+            <div><dt>Explains</dt><dd>Download-and-run, hidden windows, persistence and Defender tampering, each with its MITRE ATT&amp;CK technique.</dd></div>
+        </dl>
     {% endif %}
 {% endblock %}
 

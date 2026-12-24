@@ -9,8 +9,9 @@ import ipaddress
 from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import connectivity
+from . import connectivity, rdap
 from .connectors import get_connector, extra_connectors
+from .connectors.otx import named_actors
 from .correlation import correlate_intelligence
 from .db import connect, get_cached_report, save_cached_report, record_intel, observable_count
 from .indicators import classify_and_validate_ioc, resolve_hostname_to_ip
@@ -29,6 +30,10 @@ def saved_report(ioc_type: str, clean_ioc: str):
     if report:
         report.setdefault("ai_briefs", {})
         report.setdefault("sources", {})
+        otx = report.get("otx") or {}
+        otx["adversaries"] = named_actors(otx.get("adversaries"))
+        if report.get("vt") and otx:   # same facts, today's wording
+            report["correlation"] = correlate_intelligence(report["vt"], otx, report.get("shodan") or {})
         if report.get("stale"):
             report["sources"]["blocklists"] = get_connector("blocklists").lookup(ioc_type, clean_ioc)
             report["source_status"] = build_source_status(ioc_type, report)
@@ -41,6 +46,8 @@ def fetch_report(ioc_type: str, clean_ioc: str):
     cache_key = f"{ioc_type}:{clean_ioc}"
     cached = saved_report(ioc_type, clean_ioc)
     if cached:
+        if rdap.complete(ioc_type, clean_ioc, cached):   # saved before the owner could be found
+            save_cached_report(cache_key, cached, log_vt_usage=False)
         return cached, None, False
 
     if connectivity.is_offline():
@@ -137,6 +144,7 @@ def fetch_report(ioc_type: str, clean_ioc: str):
         "ai_briefs": {},
         "from_cache": False,
     }
+    rdap.complete(ioc_type, clean_ioc, report)
     report["source_status"] = build_source_status(ioc_type, report)
     report["source_views"] = build_source_views(report)
     live_answer = vt_data.get("available") or otx_data.get("available") or any(
@@ -165,7 +173,7 @@ def _offline_report(ioc_type: str, clean_ioc: str) -> dict:
         "whois": {"available": False, "registrar": "N/A", "creation_date": "N/A", "raw": ""},
         "sources": sources, "ai_briefs": {}, "from_cache": False, "offline": True,
         "correlation": {
-            "status": "OFFLINE: LOCAL DATA ONLY", "badge_class": "MALICIOUS" if listed else "UNKNOWN",
+            "status": "Offline: saved lists only", "badge_class": "MALICIOUS" if listed else "UNKNOWN",
             "summary": ("Listed in " + ", ".join(sorted(set(listed))) + ". " if listed else "Not on any downloaded blocklist. ")
                        + "Live sources were not asked because offline mode is on" + ("." if listed else ", so this does not mean it is safe."),
             "shared_tags": [], "geo_match": None,

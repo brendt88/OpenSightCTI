@@ -1,0 +1,20 @@
+{# Files and programs named in the alert (cti/files.py). For investigating only: they never change the verdict #}
+<section class="card-section" id="files">
+    <h2 class="section-heading">Files and programs</h2>
+    <p class="tab-about">Places to investigate. A file name proves nothing by itself, so these do not change the verdict.</p>
+    <div class="table-wrap">
+        <table class="file-table">
+            <thead><tr><th>File</th><th>Folder</th><th>What to know</th><th></th></tr></thead>
+            <tbody>
+                {% for f in files %}
+                <tr>
+                    <td><span class="sync-value-mono file-name">{{ f.name }}</span>{% if f.field %}<div class="text-muted">{{ f.field }}</div>{% endif %}{% if f.hidden %}<div class="text-warn">hidden in encoded content</div>{% endif %}</td>
+                    <td class="sync-value-mono">{% if f.folder %}{{ f.folder }}{% else %}<span class="text-muted">—</span>{% endif %}</td>
+                    <td class="{{ {'bad': 'text-danger', 'warn': 'text-warn'}.get(f.mark, '') }}">{{ f.note or '—' }}</td>
+                    <td><button type="button" class="btn-secondary" data-copy-value="{{ f.path }}" onclick="copyText(this, this.dataset.copyValue)">{{ 'Copy path' if f.folder else 'Copy name' }}</button></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>

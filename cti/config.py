@@ -80,6 +80,7 @@ DEFAULT_RATE_LIMIT = (2.0, 500)
 
 GEMINI_TIMEOUT_MS = 30_000      # per-model request timeout
 GEMINI_MAX_OUTPUT_TOKENS = 2000
+GEMINI_REPORT_MAX_TOKENS = 8000   # AI Report: some models count their thinking here, which cut long reports short
 
 # Model IDs verified against your Google AI Studio quota table
 MODEL_HIGH_PRIORITY = "gemini-3.8-flash"       # 5 RPM | 20 RPD (used for threats)

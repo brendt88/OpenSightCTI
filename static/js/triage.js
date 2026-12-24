@@ -7,7 +7,7 @@ async function enrichRow(btn) {
     btn.disabled = true;
     btn.textContent = 'Looking up…';
     const own = document.querySelector('[name="ignore_domains"]');  // your organisation's domains: look-alike check
-    const body = new URLSearchParams({ type: tr.dataset.type, value: tr.dataset.value, own: own ? own.value : '' });
+    const body = new URLSearchParams({ type: tr.dataset.type, value: tr.dataset.value, own: own ? own.value : '', known: tr.matches('.known-row') ? '1' : '' });
     const resp = await fetch('/soc/triage/enrich', { method: 'POST', body });
     if (resp.status === 429) {
         btn.disabled = false;
@@ -29,9 +29,24 @@ async function enrichRow(btn) {
     const holder = document.createElement('tbody');
     holder.innerHTML = (await resp.text()).trim();
     const fresh = holder.querySelector('tr');
-    tr.replaceWith(fresh);
+    if (fresh.matches('.known-row')) { tr.replaceWith(fresh); return 'ok'; }   // still harmless: its verdict does not count
+    if (tr.matches('.known-row')) moveToIndicators(tr, fresh);
+    else tr.replaceWith(fresh);
     refreshSummary();
     return 'ok';
+}
+
+// ---- A lookup found something bad about a well-known site: it becomes an indicator ----
+function moveToIndicators(tr, fresh) {
+    document.querySelector('#indicator-table tbody').appendChild(fresh);
+    document.getElementById('indicator-table').hidden = false;
+    document.getElementById('no-indicators')?.remove();
+    tr.remove();
+    const left = document.querySelectorAll('.known-row').length;
+    document.querySelectorAll('[data-known]').forEach((el) => { el.textContent = left; });
+    if (!left) document.querySelector('#known-sites .tab-about').textContent = 'Moved to Indicators, because the lookup found something bad.';
+    if (window.openSection) window.openSection(document.getElementById('indicator-table'));
+    fresh.scrollIntoView({ block: 'center', behavior: 'smooth' });
 }
 
 // ---- "Enrich all": one at a time, waiting out VirusTotal's 4-per-minute limit ----
@@ -49,11 +64,12 @@ async function enrichAll() {
         if (stopRequested) break;
         const btn = tr.querySelector('.triage-enrich');
         if (!btn) continue;
-        status.textContent = `Looking up ${done + 1} of ${rows.length}…`;
+        status.textContent = '';
+        allBtn.innerHTML = `Looking up… <span class="count">(${done}/${rows.length})</span>`;
         let result = await enrichRow(btn);
         while (result === 'limited' && !stopRequested) {
             for (let s = 60; s > 0 && !stopRequested; s--) {
-                status.textContent = `VirusTotal allows 4 lookups per minute: continuing in ${s}s (${done} of ${rows.length} done)`;
+                status.textContent = `VirusTotal allows 4 lookups a minute: carrying on in ${s}s`;
                 await new Promise((r) => setTimeout(r, 1000));
             }
             if (!stopRequested) result = await enrichRow(btn);
@@ -82,10 +98,12 @@ function refreshSummary() {
         const lvl = LEVELS.find((l) => tr.classList.contains('triage-' + l)) || 'UNKNOWN';
         counts[lvl] += 1;
     });
-    LEVELS.forEach((l) => {
-        const el = document.querySelector(`[data-count="${l}"]`);
-        if (el) el.textContent = counts[l];
-    });
+    LEVELS.forEach((l) => document.querySelectorAll(`[data-count="${l}"]`).forEach((el) => {
+        el.textContent = counts[l];
+        const holder = el.closest('[data-n]');
+        if (holder) holder.dataset.n = counts[l];   // CSS hides a count of zero
+    }));
+    document.querySelectorAll('[data-total]').forEach((el) => { el.textContent = rows.length; });
     let level = 'UNKNOWN', text = 'Nothing known-bad yet: enrich the unknown indicators before closing';
     if (counts.MALICIOUS) {
         level = 'MALICIOUS';
@@ -114,7 +132,30 @@ function refreshSummary() {
     }
     const tbody = document.querySelector('.triage-table tbody');
     rows.sort((a, b) => LEVELS.indexOf(levelOf(a)) - LEVELS.indexOf(levelOf(b))).forEach((tr) => tbody.appendChild(tr));
+    showVerdict(shownVerdict);
 }
+
+// ---- Show one verdict at a time: the ovals above the table, and the counts in the headline ----
+let shownVerdict = '';
+function showVerdict(level) {
+    const btns = document.querySelectorAll('.verdict-filter button');
+    if (!btns.length) return;
+    if (level && !document.querySelector(`tr.triage-row.triage-${level}`)) level = '';   // none left after a lookup
+    shownVerdict = level;
+    btns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.filter === level)));
+    document.querySelectorAll('tr.triage-row').forEach((tr) => { tr.hidden = Boolean(level) && !tr.classList.contains('triage-' + level); });
+}
+document.addEventListener('click', (e) => {
+    const el = e.target.closest('[data-filter]');
+    if (!el || !document.querySelector('.verdict-filter')) return;
+    if (el.tagName === 'A') {   // a count in the headline: open the table and go there
+        e.preventDefault();
+        const table = document.querySelector('.verdict-filter');
+        if (window.openSection) window.openSection(table);
+        table.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+    showVerdict(el.dataset.filter === shownVerdict && el.tagName === 'A' ? '' : el.dataset.filter);
+});
 function levelOf(tr) { return LEVELS.find((l) => tr.classList.contains('triage-' + l)) || 'UNKNOWN'; }
 
 // ---- Copy helpers ----
@@ -133,11 +174,13 @@ function copyResults(btn) {
     // Page-specific findings (e.g. email red flags) carry data-copy-line
     const findings = [...document.querySelectorAll('[data-copy-line]')].map((el) => '- ' + el.dataset.copyLine);
     const lines = [...document.querySelectorAll('tr.triage-row')].map((tr) => tr.dataset.copy);
+    const known = [...document.querySelectorAll('.known-row')].map((tr) => tr.dataset.copy);
     const behaviours = [...document.querySelectorAll('.behaviour')].map((li) =>
         '- ' + li.querySelector('.behaviour-label').textContent.trim() + ' (' + li.querySelector('.behaviour-attack a').textContent.trim() + ')');
     const text = `${title} (OpenSightCTI, ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC)\n${head}\n`
         + (findings.length ? '\nFINDINGS\n' + findings.join('\n') + '\n' : '')
         + (lines.length ? '\nVERDICT | TYPE | INDICATOR (defanged) | BASIS\n' + lines.join('\n') + '\n' : '')
+        + (known.length ? '\nWELL-KNOWN SITES (not counted as indicators)\n' + known.join('\n') + '\n' : '')
         + (behaviours.length ? '\nBEHAVIOURS (MITRE ATT&CK)\n' + behaviours.join('\n') + '\n' : '');
     navigator.clipboard.writeText(text).then(() => flash(btn, 'Copied'));
 }

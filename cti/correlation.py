@@ -11,17 +11,17 @@ def correlate_intelligence(vt: dict, otx: dict, shodan: dict) -> dict:
         else:
             detail = "AlienVault OTX is also unavailable."
         return {
-            "status": "PARTIAL (VT UNAVAILABLE)",
+            "status": "No answer from VirusTotal",
             "badge_class": "SUSPICIOUS" if otx_flagged else "UNKNOWN",
-            "summary": f"VirusTotal unavailable ({vt.get('error')}). {detail} Check the Threat Feeds tab for corroboration.",
+            "summary": f"VirusTotal unavailable ({vt.get('error')}). {detail} See the Feeds tab for what other sources said.",
             "shared_tags": [],
             "geo_match": None,
         }
 
     if not otx.get("available"):
         return {
-            "status": "SINGLE SOURCE",
-            "badge_class": "SUSPICIOUS",
+            "status": "Only VirusTotal answered",
+            "badge_class": vt.get("verdict", "UNKNOWN"),
             "summary": f"AlienVault OTX unavailable ({otx.get('error')}). Showing VirusTotal data only.",
             "shared_tags": [],
             "geo_match": None,
@@ -31,44 +31,45 @@ def correlate_intelligence(vt: dict, otx: dict, shodan: dict) -> dict:
     otx_flagged = otx["verdict"] in ("MALICIOUS", "SUSPICIOUS")
 
     if vt_flagged and otx_flagged:
-        status = "HIGH CONSENSUS (THREAT)"
+        status = "Both flag it"
         badge_class = "MALICIOUS"
         summary = (
-            f"Both platforms corroborate malicious activity: VirusTotal flagged {vt['malicious']}/{vt['total_engines']} "
-            f"engines and AlienVault OTX links this indicator to {otx['pulse_count']} threat pulse(s)."
+            f"{vt['malicious']} of {vt['total_engines']} VirusTotal engines call it malicious, and "
+            f"AlienVault OTX has {otx['pulse_count']} threat pulse(s) that mention it."
         )
     elif not vt_flagged and not otx_flagged:
-        status = "CONSENSUS CLEAN"
+        status = "Neither flags it"
         badge_class = "CLEAN"
         if otx.get("whitelisted") and otx["pulse_count"] > 0:
             summary = (
-                f"Both platforms assess this indicator as benign. VirusTotal reports 0 detections, and "
-                f"AlienVault OTX flags it as whitelisted infrastructure (suppressing {otx['pulse_count']} collateral pulses)."
+                f"No VirusTotal engine flags it, and AlienVault OTX lists it as known benign "
+                f"(so its {otx['pulse_count']} pulses are not counted)."
             )
         else:
-            summary = "Both VirusTotal (0 detections) and AlienVault OTX (0 pulses) report no known malicious activity."
+            summary = "VirusTotal has 0 detections and AlienVault OTX has 0 pulses. That is not proof it is safe."
     elif vt_flagged and not otx_flagged:
-        status = "DIVERGENT (VT ONLY)"
+        status = "Only VirusTotal flags it"
         badge_class = "SUSPICIOUS"
         summary = (
-            f"VirusTotal flagged {vt['malicious']} engine(s), but AlienVault OTX has 0 active threat signals. "
-            "Likely newly detected malware or isolated telemetry not yet published to OTX."
+            f"{vt['malicious'] or vt.get('suspicious', 0)} VirusTotal engine(s) flag it, but AlienVault OTX "
+            + ("lists it as known benign." if otx.get("whitelisted") else "has no threat reports about it.")
+            + (" So few engines are often a false alarm." if vt["malicious"] < 3 else " It may be too new for OTX.")
         )
     else:
-        status = "DIVERGENT (OTX PULSES ONLY)"
+        status = "Only OTX flags it"
         badge_class = "SUSPICIOUS"
         summary = (
-            f"VirusTotal shows 0 AV detections, but AlienVault OTX references this indicator in "
-            f"{otx['pulse_count']} threat pulse(s). Common for staging/C2 infrastructure not yet hosting binaries."
+            f"No VirusTotal engine flags it, but AlienVault OTX has {otx['pulse_count']} threat pulse(s) that mention it. "
+            "Anyone can publish a pulse, and some list harmless shared addresses, so read them first."
         )
 
     if shodan.get("available"):
         ports = shodan.get("ports", [])
         vulns = shodan.get("vulns", [])
         if vulns:
-            summary += f" Shodan InternetDB also detects {len(ports)} open port(s) and {len(vulns)} known CVE(s) on {shodan['target_ip']}."
+            summary += f" Shodan sees {len(ports)} open port(s) and {len(vulns)} possible CVE(s) on {shodan['target_ip']}."
         elif ports:
-            summary += f" Shodan InternetDB confirms {len(ports)} open port(s) exposed on {shodan['target_ip']}."
+            summary += f" Shodan sees {len(ports)} open port(s) on {shodan['target_ip']}."
 
     vt_tokens = set(vt.get("tags", []))
     for v in vt.get("flagging_vendors", []):

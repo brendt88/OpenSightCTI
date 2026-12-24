@@ -4,22 +4,30 @@
   - Authentication: SPF / DKIM / DMARC (and Microsoft compauth) as recorded by the receiving mail server, with alignment
   - Delivery path: every Received hop, oldest first, the originating IP and delays between hops
   - Content: links whose text shows a different site than they go to, risky attachments (with SHA256), pressure language
+  - ZIP attachments: the names inside are listed, nothing is unpacked
   - Every sender domain, originating IP, link and attachment hash goes through Alert Triage for a verdict
 
 Text processing only: no links are opened, no attachments are run, nothing is stored.
 """
 import hashlib
+import io
 import ipaddress
 import re
+import zipfile
 from email import policy
 from email.parser import BytesParser
-from email.utils import getaddresses, parseaddr, parsedate_to_datetime
-from urllib.parse import urlsplit
+from email.utils import getaddresses, parsedate_to_datetime
 
-from .extract import registrable_domain
+from lxml import etree, html as lxml_html
+
+from .extract import refang_text, registrable_domain
+from .feeds import url_host
 from .lookalike import BRANDS, FREE_MAIL, brand_claims as _brand_claims, lookalike as _lookalike
 
 MAX_BYTES = 10 * 1024 * 1024
+MAX_REPLY_TO = 20      # real emails have one; many more is itself a warning sign
+MAX_HOPS = 60
+MAX_ADDRESS_LINE = 20_000   # hundreds of addresses. The email parser gets very slow on endless ones
 
 SHORTENERS = {"bit.ly", "tinyurl.com", "t.co", "goo.gl", "ow.ly", "is.gd", "buff.ly", "rebrand.ly", "cutt.ly", "shorturl.at",
               "rb.gy", "tiny.cc", "t.ly", "s.id"}
@@ -37,8 +45,15 @@ PRESSURE = [
 _DOMAIN_IN_TEXT = re.compile(r"(?i)\b(?:https?://)?((?:[a-z0-9-]+\.)+[a-z]{2,24})\b")
 _IP_IN_BRACKETS = re.compile(r"\[(?:IPv6:)?([0-9a-fA-F:.]{7,45})\]")
 _IP_BARE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
-_HREF = re.compile(r"""(?is)<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""")
-_TAGS = re.compile(r"(?s)<[^>]+>")
+_TAGS = re.compile(r"<[^<>]+>")
+_ADDRESS_LINES = re.compile(rb"(?im)^(?:from|reply-to|return-path|sender|to|cc|message-id):[^\n]*(?:\n[ \t][^\n]*)*")
+_DOC_EXT = {"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf", "txt", "csv"}
+_FILE_NAME = r"[^\s\\/:*?\"<>|,;()\[\]][^\\/:*?\"<>|,;()\[\]\r\n]{0,150}?\.[A-Za-z0-9]{1,8}(?![\w.])"
+# "Attachment: Invoice.html (SHA256 4a3f...)" in a forwarded or copied email, where the file itself is missing
+_NAMED_IN_TEXT = re.compile(r"(?im)^[ \t>*-]{0,10}(?:e-?mail[ \t]+)?attach(?:ment|ed file)s?(?:[ \t]*name)?[ \t]*[:=][ \t]*([^\r\n]{3,1000})")
+_HASHES = {"sha256": re.compile(r"(?<![0-9a-zA-Z])[0-9a-fA-F]{64}(?![0-9a-zA-Z])"), "md5": re.compile(r"(?<![0-9a-zA-Z])[0-9a-fA-F]{32}(?![0-9a-zA-Z])")}
+_CUT_OUT = re.compile(rb"(?i)truncat|removed|stripped|omitted|redacted|not included")
+MAX_INSIDE = 200       # file names read from one ZIP
 
 
 def _dom(addr: str) -> str:
@@ -61,6 +76,41 @@ def _public_ip(s: str):
         return None
 
 
+def _header(msg, name) -> str:
+    """One header as clean text. Python's parser can crash on deliberately broken headers: use the raw text then."""
+    try:
+        return _clean(msg.get(name, ""))
+    except Exception:
+        return _clean(next((v for k, v in msg.raw_items() if k.lower() == name.lower()), ""))
+
+
+def _all_headers(msg, name) -> list:
+    try:
+        return [str(v) for v in msg.get_all(name) or []]
+    except Exception:
+        return [str(v) for k, v in msg.raw_items() if k.lower() == name.lower()]
+
+
+def _addresses(value: str) -> list:
+    """[(name, address), ...] from an address header, however malformed."""
+    try:
+        return getaddresses([value[:20_000]])
+    except (RecursionError, ValueError, IndexError):
+        return [("", a) for a in re.findall(r"[\w.+-]{1,64}@[\w.-]{1,253}", value[:20_000])]
+
+
+def _html_links(markup: str) -> list:
+    """[(address, visible text), ...] for every link, read the way a browser would (quoted or not)."""
+    if not markup.strip():
+        return []
+    try:
+        root = lxml_html.document_fromstring(markup.encode("utf-8", "replace"), parser=lxml_html.HTMLParser(encoding="utf-8"))
+    except (etree.LxmlError, ValueError):
+        return []
+    return [(re.sub(r"[\t\r\n]", "", a.get("href")).strip(), _clean(" ".join(a.itertext()))[:2000])
+            for a in root.iter("a", "area") if a.get("href")]
+
+
 def _parse_auth(results: str) -> dict:
     """Authentication-Results -> {'spf': {...}, 'dkim': [..], 'dmarc': {...}, 'compauth': {...}}."""
     out = {"raw": results, "dkim": []}
@@ -75,6 +125,64 @@ def _parse_auth(results: str) -> dict:
             out["dkim"].append(entry)
         elif mech not in out:
             out[mech] = entry
+    return out
+
+
+def _extension(name: str) -> str:
+    return name.rsplit(".", 1)[-1].lower().strip() if "." in name else ""
+
+
+def _names_in_zip(data: bytes) -> list:
+    """The file names inside a ZIP. Only its table of contents is read: nothing is unpacked, so a ZIP bomb is harmless."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as z:
+            return [i.filename[:200] for i in z.infolist()[:MAX_INSIDE] if not i.is_dir()]
+    except (zipfile.BadZipFile, ValueError, OSError, NotImplementedError, EOFError, IndexError):
+        return []
+
+
+def _attachment(part, filename, ctype, data) -> dict:
+    """One attached file. Mail gateways sometimes cut the file out and leave a note, so its hash must not be
+    taken from the note: use the one the gateway wrote in the headers, if there is one."""
+    found = {"name": filename or "(no name)", "type": ctype, "size": len(data) if data else 0, "sha256": None, "md5": None,
+             "inside": [], "note": ""}
+    reported, inside = "", []
+    for name, value in list(part.raw_items())[:50]:
+        value = str(value)[:5000]
+        if re.search(r"(?i)sha-?256|md5|hash", name):
+            reported += " " + value
+        elif re.search(r"(?i)attachment.*(?:contents|files)", name):
+            inside += re.findall(_FILE_NAME, value)
+    cut = bool(data) and len(data) < 3000 and _extension(found["name"]) not in ("txt", "csv", "html", "htm") \
+        and data.isascii() and bool(_CUT_OUT.search(data))
+    if data and not cut:
+        found.update(sha256=hashlib.sha256(data).hexdigest(), md5=hashlib.md5(data).hexdigest())
+        inside = _names_in_zip(data) or inside if data.startswith(b"PK") else inside
+    else:
+        found["size"] = None
+        for algo, pattern in _HASHES.items():
+            m = pattern.search(reported)
+            found[algo] = m.group(0).lower() if m else None
+        found["note"] = "The file was cut out of this email" + (
+            ". Hash as written in its headers, not checked" if found["sha256"] or found["md5"] else ", so there is no hash")
+    found["inside"] = list(dict.fromkeys(n.strip() for n in inside))[:MAX_INSIDE]
+    return found
+
+
+def _named_in_text(text: str, known) -> list:
+    """Attachments that are only mentioned in the text. The hash belongs to a file only if it follows that name."""
+    out, seen = [], {n.lower() for n in known}
+    for line in list(_NAMED_IN_TEXT.finditer(text[:500_000]))[:20]:
+        names = [m for m in re.finditer(_FILE_NAME, line.group(1)) if _extension(m.group(0)) in RISKY_EXT | ARCHIVE_EXT | _DOC_EXT]
+        for m, after in zip(names, names[1:] + [None]):
+            name = m.group(0).strip()
+            if name.lower() in seen or len(out) >= 20:
+                continue
+            seen.add(name.lower())
+            rest = line.group(1)[m.end():after.start() if after else None]
+            hashes = {a: (p.search(rest) or [None])[0] for a, p in _HASHES.items()}
+            out.append({"name": name, "type": "—", "size": None, **{a: h.lower() if h else None for a, h in hashes.items()}, "inside": [],
+                        "note": "Only named in the text: the file is not in what was pasted" + (". Hash as written there, not checked" if any(hashes.values()) else "")})
     return out
 
 
@@ -128,9 +236,7 @@ def _body_parts(msg):
                 data = part.get_payload(decode=True)
             except Exception:  # malformed encodings: still list the attachment
                 data = None
-            attachments.append({"name": filename or "(no name)", "type": ctype, "size": len(data) if data else 0,
-                                "sha256": hashlib.sha256(data).hexdigest() if data else None,
-                                "md5": hashlib.md5(data).hexdigest() if data else None})
+            attachments.append(_attachment(part, filename, ctype, data))
             continue
         try:
             content = part.get_content()
@@ -147,28 +253,70 @@ def _flag(findings, severity, title, detail):
     findings.append({"severity": severity, "title": title, "detail": detail})
 
 
+# At least one of these must be present: a PDF, picture or program is not an email, whatever its file name says
+KNOWN_HEADERS = {"from", "to", "subject", "date", "received", "return-path", "message-id", "reply-to", "sender",
+                 "authentication-results", "received-spf", "delivered-to", "dkim-signature", "mime-version", "cc"}
+
+
+# Written by mail programs, never by hand: one is enough. Otherwise "Subject: cake" above a note would count as an email.
+MACHINE_HEADERS = KNOWN_HEADERS - {"from", "to", "cc", "subject", "date", "sender", "reply-to"}
+
+
+def _is_email(msg) -> bool:
+    names = {k.lower() for k in msg.keys()}
+    has_address = any(re.search(r"[^\s@]@[^\s@]", _header(msg, h)) for h in ("From", "Sender", "Reply-To", "To"))
+    # "Sent" is how Outlook prints the date when an email is copied as text
+    return bool(names & MACHINE_HEADERS) or has_address or len(names & (KNOWN_HEADERS | {"sent"})) >= 3
+
+
+def upload_problem(filename: str, start: bytes):
+    """Why an uploaded file is refused, or None. The browser's file filter is only a hint, so the server decides."""
+    name = filename.lower().strip()
+    if name.endswith(".msg") or start.startswith(b"\xd0\xcf\x11\xe0"):
+        return "That is an Outlook .msg file, which cannot be read here. In Outlook use Save as > .eml, or paste the message source."
+    if not name.endswith(".eml"):
+        return "Only .eml files can be uploaded. For anything else, paste the email's source text into the box."
+    return None if start.strip() else "That file is empty."
+
+
 def analyse(raw) -> dict:
     """Raw email (str or bytes) -> identity, authentication, hops, content, findings and indicators for triage."""
+    try:
+        return _analyse(raw)
+    except RecursionError:
+        return {"error": "This email has too many parts nested inside each other to read. Real emails do not look like "
+                         "that: treat it as suspicious."}
+
+
+def _analyse(raw) -> dict:
     if isinstance(raw, str):
         raw = raw.replace("\r\n", "\n").lstrip("\n ").encode("utf-8", "replace")
-    raw = raw[:MAX_BYTES]
+    raw = raw[:MAX_BYTES].removeprefix(b"\xef\xbb\xbf")   # some programs save an invisible marker first
+    # Shared samples are often defanged (name[@]site[.]com), which the email parser cannot read as an address
+    head, gap, body = raw.partition(b"\n\n")
+    raw = _ADDRESS_LINES.sub(lambda m: refang_text(m.group(0)[:MAX_ADDRESS_LINE].decode("latin-1"))[0].encode("latin-1"), head) + gap + body
     msg = BytesParser(policy=policy.default).parsebytes(raw)
-    if not list(msg.keys()):
-        return {"error": "No email headers found. Paste the message source starting at the first header line "
-                         "(for example Received:, Return-Path: or From:)."}
+    if not _is_email(msg):
+        return {"error": "This does not look like an email: no sender address or mail server headers were found. Paste the "
+                         "message source starting at the first header line (for example Received:, Return-Path: or From:). "
+                         "For an alert or a ticket, use Alert Triage."}
 
     findings = []
-    get = lambda name: _clean(msg.get(name, ""))
-    from_name, from_addr = parseaddr(get("From"))
+    get = lambda name: _header(msg, name)
+    from_name, from_addr = next(iter(_addresses(get("From"))), ("", ""))
     from_dom = _dom(from_addr)
-    reply_to = [a for _, a in getaddresses([get("Reply-To")]) if a]
+    reply_to = [a for _, a in _addresses(get("Reply-To")) if a]
+    if len(reply_to) > MAX_REPLY_TO:
+        _flag(findings, "medium", "Unusual number of Reply-To addresses",
+              f"{len(reply_to):,} or more addresses (normal is one). Only the first {MAX_REPLY_TO} were checked.")
+        reply_to = reply_to[:MAX_REPLY_TO]
     return_path = get("Return-Path").strip("<>")
     sender = get("Sender")
     msg_id_dom = _dom(get("Message-ID").strip("<>"))
     subject = get("Subject")
 
     # --- Authentication (topmost header = added by the receiving server, the one to trust) ---
-    auth_headers = msg.get_all("Authentication-Results") or msg.get_all("ARC-Authentication-Results") or []
+    auth_headers = _all_headers(msg, "Authentication-Results") or _all_headers(msg, "ARC-Authentication-Results")
     auth = _parse_auth(_clean(auth_headers[0])) if auth_headers else None
     received_spf = get("Received-SPF")
     spf = (auth or {}).get("spf") or ({"result": received_spf.split()[0].lower(), "detail": received_spf, "props": {}}
@@ -269,7 +417,12 @@ def analyse(raw) -> dict:
                   f"{d} uses non-Latin characters, which can imitate a real domain letter for letter.")
 
     # --- Delivery path ---
-    hops = _received_hops(msg.get_all("Received") or [])
+    received = _all_headers(msg, "Received")
+    if len(received) > MAX_HOPS:
+        _flag(findings, "medium", "Unusually long delivery path",
+              f"{len(received):,} Received headers (normal is under 15). Only the {MAX_HOPS // 2} newest and oldest were checked.")
+        received = received[:MAX_HOPS // 2] + received[-(MAX_HOPS // 2):]
+    hops = _received_hops(received)
     origin_ip = next((h["public_ip"] for h in hops if h["public_ip"]), None)
     client_ip = None
     for name in ("X-Originating-IP", "X-Sender-IP", "X-Source-IP", "X-Client-IP"):
@@ -287,9 +440,8 @@ def analyse(raw) -> dict:
     # --- Content ---
     text_body, html_body, attachments = _body_parts(msg)
     links, mismatched = [], []
-    for href, inner in _HREF.findall(html_body):
-        visible = _clean(_TAGS.sub(" ", inner))
-        host = (urlsplit(href).hostname or "").lower() if href.lower().startswith(("http://", "https://")) else ""
+    for href, visible in _html_links(html_body):
+        host = (url_host(href) or "") if href.lower().startswith(("http://", "https://")) else ""
         if not host:
             continue
         links.append(href)
@@ -299,8 +451,9 @@ def analyse(raw) -> dict:
     for visible, host in mismatched[:5]:
         _flag(findings, "high", "Link text shows a different site",
               f"The link reads \"{visible[:80]}\" but actually goes to {host}.")
+    attachments += _named_in_text(f"{text_body}\n{_TAGS.sub(' ', html_body)}", [a["name"] for a in attachments])
     all_text = f"{subject}\n{text_body}\n{_TAGS.sub(' ', html_body)}"
-    url_hosts = {(urlsplit(u).hostname or "").lower() for u in links + re.findall(r"https?://[^\s\"'<>)]+", all_text)}
+    url_hosts = {url_host(u) or "" for u in links + re.findall(r"https?://[^\s\"'<>)]+", all_text)}
     url_hosts.discard("")
     for h in sorted(url_hosts):
         if _public_ip(h) or re.fullmatch(r"[\d.]+", h):
@@ -326,6 +479,10 @@ def analyse(raw) -> dict:
                                        else "this file type can run code when opened."))
         elif ext in ARCHIVE_EXT:
             _flag(findings, "medium", f"Archive attachment (.{ext})", f"{a['name']}: archives are used to sneak executables past filters.")
+        programs = [n for n in a["inside"] if _extension(n) in RISKY_EXT]
+        if programs:
+            _flag(findings, "high", "Archive contains files that can run", f"Inside {a['name']}: " + ", ".join(programs[:6])
+                  + (f" and {len(programs) - 6} more" if len(programs) > 6 else "") + ".")
 
     # --- Indicators for triage, with the role each one plays in the email ---
     roles = {}
@@ -345,7 +502,7 @@ def analyse(raw) -> dict:
     for u in links:
         role(u, "link in the email")
     for a in attachments:
-        role(a["sha256"], f"attachment {a['name']}")
+        role(a["sha256"] or a["md5"], f"attachment {a['name']}")
     triage_text = "\n".join([*roles.keys(), text_body, _TAGS.sub(" ", html_body), *links])
 
     order = {"high": 0, "medium": 1, "low": 2, "info": 3}
@@ -387,11 +544,12 @@ def add_network_context(result, limit=4):
     from . import noise
     i = result["identity"]
     candidates = [(i["from_domain"], "Sender domain")] + [(_dom(r), "Reply-To domain") for r in i["reply_to"]] \
-        + [(_dom(i["return_path"]), "Envelope sender domain")] + [((urlsplit(u).hostname or "").lower(), "Link domain") for u in result["links"]]
+        + [(_dom(i["return_path"]), "Envelope sender domain")] + [(url_host(u) or "", "Link domain") for u in result["links"]]
     seen, ages = set(), []
     for domain, label in candidates:
         reg = _reg(domain)
-        if not domain or not reg or reg in seen or reg in FREE_MAIL or _public_ip(domain):
+        if not domain or not reg or reg in seen or reg in FREE_MAIL or _public_ip(domain) \
+                or reg.rsplit(".", 1)[-1] in ("example", "invalid", "test", "localhost", "local"):
             continue
         seen.add(reg)
         ctx = noise.domain_context(domain)

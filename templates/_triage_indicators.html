@@ -1,11 +1,11 @@
 {# Indicator verdict table + skipped list, shared by Alert Triage and the Email analyser. `t` is triage.triage()'s result. #}
-<section class="card-section">
+<section class="card-section" id="indicators">
     <div class="table-toolbar">
         <h2 class="section-heading" style="margin: 0;" data-nav="Indicators">Indicators, worst first</h2>
         <div class="row-actions" style="align-items: center;">
             <span class="query-hint" id="enrich-status" style="margin: 0;"></span>
             {% if t.unknown %}
-                <button type="button" class="btn-primary" style="height: 32px;" id="enrich-all" data-needs="internet" onclick="enrichAll()"
+                <button type="button" class="btn-primary" id="enrich-all" data-needs="internet" onclick="enrichAll()"
                         title="Live lookup for the UNKNOWN indicators (1 VirusTotal call each; pauses automatically at 4 per minute). Known ones can be enriched row by row.">
                     Enrich unknowns ({{ [t.unknown, 20] | min }}{% if t.unknown > 20 %} of {{ t.unknown }}{% endif %})
                 </button>
@@ -14,7 +14,15 @@
             {% if t.rows %}<button type="button" class="btn-secondary" onclick="copyResults(this)" title="Plain-text table for a ticket or chat">Copy results</button>{% endif %}
         </div>
     </div>
-    {% if t.rows %}
+    {# Also there (hidden) when only well-known sites were found: a lookup can move one of them into it #}
+    {% if t.rows or t.known %}<div id="indicator-table"{% if not t.rows %} hidden{% endif %}>
+        {# Show one verdict at a time. The counts change as unknowns are looked up (static/js/triage.js) #}
+        <nav class="kind-filter verdict-filter" aria-label="Show only one verdict">
+            <button type="button" data-filter="" aria-pressed="true">All <span class="chip-count" data-total>{{ t.rows | length }}</span></button>
+            {% for level, label in [('MALICIOUS', 'Malicious'), ('SUSPICIOUS', 'Suspicious'), ('UNKNOWN', 'Unknown'), ('CLEAN', 'Clean')] %}
+                <button type="button" data-filter="{{ level }}" data-n="{{ t.counts[level] }}" aria-pressed="false">{{ label }} <span class="chip-count {{ 'chip-bad' if level == 'MALICIOUS' }}" data-count="{{ level }}">{{ t.counts[level] }}</span></button>
+            {% endfor %}
+        </nav>
         <div class="table-wrap">
             <table class="triage-table">
                 <thead><tr><th>Verdict</th><th>Indicator</th><th>Why</th><th>Seen in</th><th>Actions</th></tr></thead>
@@ -23,18 +31,20 @@
                 </tbody>
             </table>
         </div>
-    {% else %}
-        <p class="query-hint">No public IPs, domains, URLs or hashes found{% if t.suppressed %} ({{ t.suppressed }} filtered as internal or likely benign){% endif %}.</p>
+    </div>{% endif %}
+    {% if not t.rows %}
+        <p class="query-hint" id="no-indicators">No public IPs, domains, URLs or hashes found{% if t.suppressed %} ({{ t.suppressed }} filtered as internal or likely benign){% endif %}{% if t.known %}. See Well-known sites below{% endif %}.</p>
     {% endif %}
+    {% if active_page == 'email' and t.errors %}<div class="query-hint text-warn">{{ t.errors | join(' · ') }}</div>{% endif %}
     {% if t.truncated %}<div class="query-hint">Only the first 300 indicators are shown.</div>{% endif %}
     {% if t.filtered %}
-        <details class="triage-filtered"{% if not t.rows %} open{% endif %}>
-            <summary>{{ t.suppressed }} item(s) skipped, and why</summary>
-            <table class="triage-table compact">
+        <details class="triage-filtered" data-export-last{% if not t.rows %} open{% endif %}>
+            <summary>{{ t.suppressed }} item{{ '' if t.suppressed == 1 else 's' }} skipped, and why</summary>
+            <table class="triage-table compact" data-export-head="Type|Text|Why it was skipped">
                 <tbody>
                     {% for f in t.filtered %}
                         <tr><td><span class="tag">{{ f.type|upper if f.type in ('ip', 'url') else f.type|capitalize }}</span></td>
-                            <td class="filtered-value">{{ f.value }}</td><td>{{ f.reason }}{% if f.hidden %} <span class="text-warn">(was hidden in encoded content)</span>{% endif %}</td></tr>
+                            <td class="filtered-value">{{ f.value }}</td><td>{{ f.reason }}{% if files and f.reason.startswith('File name') %}. See <a class="related-link" href="#files">Files and programs</a>{% endif %}{% if f.hidden %} <span class="text-warn">(was hidden in encoded content)</span>{% endif %}</td></tr>
                     {% endfor %}
                 </tbody>
             </table>

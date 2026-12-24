@@ -83,7 +83,8 @@ function renderPlaybook() {
 function updateProgress() {
     const total = document.querySelectorAll('#pb-body .pb-step').length;
     const done = document.querySelectorAll('#pb-body .pb-step.pb-done').length;
-    document.querySelector('.pb-progress').hidden = !total;
+    document.querySelector('.pb-progress-row').hidden = !total;
+    document.getElementById('pb-done').textContent = `${done} of ${total} steps done`;
     document.getElementById('pb-bar').style.width = total ? `${(100 * done) / total}%` : '0';
     document.getElementById('pb-bar').title = `${done} of ${total} steps done`;
 }
@@ -96,7 +97,7 @@ function playbookState() {
     return {
         id: pb.id, title: pb.title,
         steps: pb.phases.flatMap((ph) => ph.steps.concat((pbExtra[pb.id] || []).filter((x) => x.phase === ph.name))
-            .map((st) => ({ phase: ph.name, text: (st.decision ? 'Decision: ' : '') + st.text, done: ticks.has(st.id), ai: !!st.ai }))),
+            .map((st) => ({ phase: ph.name, text: (st.decision ? 'Decision: ' : '') + st.text, done: ticks.has(st.id), ai: !!st.ai, critical: !!st.critical, query: st.query || null }))),
     };
 }
 
@@ -190,6 +191,21 @@ function renderSuggestions(list) {
     }));
 }
 
+// The checklist as a file, with the ticks as they are now. Does not touch the ticket below.
+async function downloadPlaybook(btn) {
+    btn.disabled = true;
+    try {
+        const resp = await fetch('/soc/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(collectExport()) });
+        const text = resp.ok ? (await resp.json()).playbook : '';
+        if (!text) throw new Error('nothing to save');
+        saveFile(text, `opensightcti-playbook-${new Date().toISOString().slice(0, 10)}.md`, 'text/markdown');
+    } catch (e) {
+        document.getElementById('pb-why').textContent = 'Could not save the playbook: ' + e.message;
+    } finally {
+        btn.disabled = false;
+    }
+}
+
 async function openExportTab(tab) {
     if (!exportData) await buildExport();
     if (!exportData) return;
@@ -198,7 +214,7 @@ async function openExportTab(tab) {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
-    loadPlaybook(null);
+    loadPlaybook(window.keptPlaybook || null);
     // Changing the analyst verdict can change the best playbook (e.g. false positive).
     const verdict = document.getElementById('exp-verdict');
     if (verdict) verdict.addEventListener('change', () => { if (pbChosen === pbData?.suggested) loadPlaybook(null); });

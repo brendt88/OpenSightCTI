@@ -77,6 +77,13 @@ def read_abusech_csv(text: str) -> List[dict]:
 
 
 # --- STORAGE ---
+def _refuse_collapse(before: int, after: int):
+    """A download that lost over 90% of a sizeable list is a broken or tampered file: every missing entry would
+    silently stop being flagged. Small lists may shrink freely."""
+    if before >= 200 and after < before / 10:
+        raise RuntimeError(f"Download has only {after:,} entries (was {before:,}): looks broken, previous copy kept")
+
+
 def store_feed(feed: str, records: List[FeedRecord], mode: str) -> Tuple[int, int]:
     """Store a download. Returns (total_rows_in_download, new_rows_not_seen_before)."""
     now = time.time()
@@ -84,6 +91,7 @@ def store_feed(feed: str, records: List[FeedRecord], mode: str) -> Tuple[int, in
     with connect() as conn:
         existing = {(t, v) for t, v in conn.execute("SELECT type, value FROM feed_indicators WHERE feed = ?", (feed,))}
         if mode == "replace":
+            _refuse_collapse(len(existing), len(unique))
             conn.execute("DELETE FROM feed_indicators WHERE feed = ?", (feed,))
         conn.executemany(
             """INSERT OR REPLACE INTO feed_indicators
@@ -111,6 +119,7 @@ def store_netblocks(feed: str, blocks: List[Tuple[str, str]]) -> Tuple[int, int]
             rows.append((feed, str(net), int(net.network_address), int(net.broadcast_address), info, now))
     with connect() as conn:
         existing = {c for (c,) in conn.execute("SELECT cidr FROM feed_netblocks WHERE feed = ?", (feed,))}
+        _refuse_collapse(len(existing), len(rows))
         conn.execute("DELETE FROM feed_netblocks WHERE feed = ?", (feed,))
         conn.executemany("INSERT OR REPLACE INTO feed_netblocks VALUES (?, ?, ?, ?, ?, ?)", rows)
     return len(rows), sum(1 for r in rows if r[1] not in existing)

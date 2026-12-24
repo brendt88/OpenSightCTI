@@ -1,5 +1,7 @@
 """SQLite persistence: report cache, VT quota log, and the observables/sightings/relationships store."""
+import html
 import json
+import re
 import time
 import sqlite3
 from datetime import datetime, timezone
@@ -213,6 +215,12 @@ CREATE TABLE IF NOT EXISTS cve_info (
     fetched_at REAL NOT NULL
 );
 
+-- CVEs typed into Quick Lookup, for the recent lookups list
+CREATE TABLE IF NOT EXISTS cve_lookups (
+    cve_id TEXT PRIMARY KEY,
+    looked_up_at REAL NOT NULL
+);
+
 -- ===== MANAGED SOURCES: GitHub IOC repositories (cti/github.py) =====
 CREATE TABLE IF NOT EXISTS github_repos (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -369,6 +377,29 @@ END;
 FTS_AVAILABLE = False
 
 
+def unescape_entities(text: str) -> str:
+    """&#x3f; -> ?  Only complete entities, so a plain & ("Q&A") is left alone."""
+    return re.sub(r"&#?\w{1,31};", lambda m: html.unescape(m.group(0)), text or "")
+
+
+def _fix_escaped_titles(conn):
+    """One-off: titles collected from feeds that escape twice ("Devices&#x3f;"). cti/rss.py cleans new ones."""
+    if conn.execute("SELECT 1 FROM meta WHERE key = 'titles_unescaped'").fetchone():
+        return
+    rows = conn.execute("SELECT id, source, title, content FROM documents WHERE title LIKE '%&%;%'").fetchall()
+    for doc_id, source, title, content in rows:
+        clean = unescape_entities(title)
+        if clean == title:
+            continue
+        if FTS_AVAILABLE:   # the search index keeps no copy of the text, so it needs the old one to remove it
+            conn.execute("INSERT INTO documents_fts(documents_fts, rowid, title, content) VALUES ('delete', ?, ?, ?)",
+                         (doc_id, title, content))
+            conn.execute("INSERT INTO documents_fts(rowid, title, content) VALUES (?, ?, ?)", (doc_id, clean, content))
+        conn.execute("UPDATE documents SET title = ? WHERE id = ?", (clean, doc_id))
+        conn.execute("UPDATE sightings SET context = REPLACE(context, ?, ?) WHERE source = ?", (title, clean, source))
+    conn.execute("INSERT INTO meta (key, value) VALUES ('titles_unescaped', '1')")
+
+
 def init_db():
     global FTS_AVAILABLE
     with connect() as conn:
@@ -379,6 +410,7 @@ def init_db():
             FTS_AVAILABLE = True
         except sqlite3.OperationalError as exc:  # SQLite built without FTS5: search falls back to LIKE
             print(f"[db] full-text search unavailable ({exc}); using basic search")
+        _fix_escaped_titles(conn)
         # A run can't still be in progress at startup: the app was closed mid-run
         conn.execute(
             "UPDATE collector_state SET status = 'interrupted', message = 'App closed during run' WHERE status = 'running'"
@@ -582,6 +614,41 @@ def get_cached_report(ioc_key: str):
                 return report
             conn.execute("DELETE FROM ioc_cache WHERE ioc_key = ?", (ioc_key,))
     return None
+
+
+def recent_lookups(limit: int = 8) -> list:
+    """Newest saved lookups that can be reopened for free: the last 24 h, or all of them in offline mode.
+    Indicators come with their "report", CVEs with "cve", "cvss" and "severity"."""
+    from .connectivity import is_offline
+    since = 0 if is_offline() else time.time() - CACHE_TTL_SECONDS
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT report_json, cached_at FROM ioc_cache WHERE cached_at > ? ORDER BY cached_at DESC LIMIT ?",
+            (since, limit)
+        ).fetchall()
+        cves = conn.execute(
+            "SELECT l.cve_id, i.cvss, i.severity, l.looked_up_at FROM cve_lookups l "
+            "LEFT JOIN cve_info i ON i.cve_id = l.cve_id "
+            "WHERE l.looked_up_at > ? ORDER BY l.looked_up_at DESC LIMIT ?", (since, limit)
+        ).fetchall()
+    found = [{"report": json.loads(r[0]), "at": r[1]} for r in rows]
+    found += [{"cve": c[0], "cvss": c[1], "severity": c[2], "at": c[3]} for c in cves]
+    return sorted(found, key=lambda x: x["at"], reverse=True)[:limit]
+
+
+def save_cve_lookup(cve: str):
+    with connect() as conn:
+        conn.execute("INSERT OR REPLACE INTO cve_lookups (cve_id, looked_up_at) VALUES (?, ?)", (cve, time.time()))
+
+
+def recent_kev(limit: int = 8) -> list:
+    """CVEs most recently added to the saved CISA Known Exploited Vulnerabilities list."""
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT cve_id, vendor, product, date_added, ransomware_use FROM kev_catalog "
+            "ORDER BY date_added DESC, cve_id DESC LIMIT ?", (limit,)
+        ).fetchall()
+    return [{"cve": r[0], "vendor": r[1] or "", "product": r[2] or "", "added": r[3], "ransomware": r[4] == "Known"} for r in rows]
 
 
 def save_cached_report(ioc_key: str, report: dict, log_vt_usage: bool = True):

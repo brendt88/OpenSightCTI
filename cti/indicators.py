@@ -26,19 +26,23 @@ def classify_and_validate_ioc(raw_input: str):
 
     try:
         ip_obj = ipaddress.ip_address(ioc)
-        if ip_obj.is_private or ip_obj.is_loopback or ip_obj.is_reserved:
-            return None, None, f"Rejected internal/reserved IP ({ioc}). Only public IoCs are allowed."
+        if not ip_obj.is_global or ip_obj.is_multicast:
+            return None, None, f"{ioc} is an internal or reserved address. No outside source can know it, so only public addresses can be looked up."
         return "ip", str(ip_obj), None
     except ValueError:
         pass
 
     if ioc.lower().startswith(("http://", "https://")):
-        parsed = urlparse(ioc)
-        hostname = parsed.hostname or ""
+        try:
+            parsed = urlparse(ioc)
+            hostname = parsed.hostname or ""
+            parsed.port   # raises for a port that is not 0-65535
+        except ValueError:
+            return None, None, "Malformed URL or invalid target hostname."
         is_valid_host = False
         try:
             host_ip = ipaddress.ip_address(hostname)
-            if not (host_ip.is_private or host_ip.is_loopback):
+            if host_ip.is_global and not host_ip.is_multicast:
                 is_valid_host = True
         except ValueError:
             if DOMAIN_REGEX.match(hostname):
@@ -52,7 +56,7 @@ def classify_and_validate_ioc(raw_input: str):
     if DOMAIN_REGEX.match(domain_candidate):
         return "domain", domain_candidate, None
 
-    return None, None, "Malformed input. Only valid public IPs, domains, http(s) URLs, MD5/SHA1/SHA256 hashes or CVE IDs (CVE-2024-3400) are accepted."
+    return None, None, "That is not something the app can look up. Enter a public IP address, domain, http(s) link, MD5/SHA1/SHA256 hash or CVE ID such as CVE-2024-3400."
 
 
 def resolve_hostname_to_ip(hostname: str):

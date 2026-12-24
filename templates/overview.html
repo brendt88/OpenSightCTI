@@ -1,0 +1,181 @@
+{% extends "_layout.html" %}
+{% from "_source_badge.html" import source_badge, source_icon %}
+
+{% block title %}Dashboard · OpenSightCTI{% endblock %}
+
+{% macro doc_link(d) %}<a class="dash-title" href="/library/{{ d.id }}" data-inspect="{{ labels.get(d.source, d.source) }}">{{ d.title or '(untitled)' }}</a>{% endmacro %}
+{% macro count(n, word) %}{{ "{:,}".format(n) }} {{ word }}{{ '' if n == 1 else 's' }}{% endmacro %}
+
+{% block content %}
+    <div class="dash-bar">
+        <span>
+            {% if cfg.sources %}{{ count(cfg.sources | length, 'followed source') }}{% else %}All sources{% endif %},
+            last {{ periods[cfg.days] }}{% if cfg.english %}, English only{% endif %}{% if data.updates %}: {{ count(data.updates.total, 'new item') }}{% endif %}
+        </span>
+        <span id="dash-status" class="text-danger" role="status"></span>
+    </div>
+    <details class="dash-settings">
+        <summary class="btn-secondary">Customise</summary>
+        <form method="POST" action="/dashboard/settings" class="query-panel">
+            <div class="dash-form">
+                <fieldset>
+                    <legend>Panels to show</legend>
+                    <ul class="dash-order">
+                        {% for p in panels %}
+                            <li>
+                                <label><input type="checkbox" name="panels" value="{{ p }}" {% if p in cfg.panels %}checked{% endif %}>
+                                    <span>{{ panels[p][0] }}<small>{{ panels[p][1] }}</small></span></label>
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </fieldset>
+                <fieldset>
+                    <legend>Sources to follow</legend>
+                    <div class="dash-inline">
+                        <label><input type="radio" name="follow" value="all" {% if not cfg.sources %}checked{% endif %}> All</label>
+                        <label><input type="radio" name="follow" value="some" {% if cfg.sources %}checked{% endif %}> Only the ones I tick</label>
+                    </div>
+                    <div class="dash-sources">
+                        {% for kind, title, items in choices %}
+                            <div class="dash-kind">{{ source_icon(kind) }}{{ title }}</div>
+                            {% for key, label in items %}
+                                <label><input type="checkbox" name="sources" value="{{ key }}" {% if key in cfg.sources %}checked{% endif %}> <span>{{ label }}</span></label>
+                            {% endfor %}
+                        {% else %}
+                            <p class="query-hint">No sources yet.</p>
+                        {% endfor %}
+                    </div>
+                    <a class="related-link" href="/sources">Add a new source</a>
+                </fieldset>
+                <fieldset>
+                    <legend>Topics</legend>
+                    <input type="text" name="topics" value="{{ cfg.topics | join(', ') }}" maxlength="500" placeholder="e.g. ransomware, Fortinet, Singapore" aria-label="Topics, separated by commas">
+                    <div class="query-hint">Up to {{ max_topics }}, separated by commas. The app then shows new articles that contain them as whole words. Best are names: a product you use, a country, an attack group. Very short words also match parts of web addresses, such as the end of site.lol.</div>
+                    <label class="dash-field">Period
+                        <select name="days">{% for d, label in periods.items() %}<option value="{{ d }}" {% if d == cfg.days %}selected{% endif %}>Last {{ label }}</option>{% endfor %}</select></label>
+                    <div class="dash-inline"><label><input type="checkbox" name="english" value="1" {% if cfg.english %}checked{% endif %}> English articles only</label></div>
+                </fieldset>
+            </div>
+            <div class="row-actions">
+                <button type="submit" class="btn-primary">Save</button>
+                <button type="submit" class="btn-secondary" name="reset" value="layout">Reset layout only</button>
+                <button type="submit" class="btn-secondary dash-reset" name="reset" value="1" data-confirm="Reset the whole dashboard? Your panels, sources and topics go back to the defaults. Collected articles are kept." data-confirm-yes="Reset everything">Reset everything</button>
+            </div>
+        </form>
+    </details>
+
+    {% macro panel(p) %}
+        {% set x, y, w, h = boxes[p] %}
+        <section class="start-panel dash-panel" aria-label="{{ panels[p][0] }}" data-panel="{{ p }}" data-box="{{ boxes[p] | tojson }}"
+                 style="grid-area: {{ y + 1 }} / {{ x + 1 }} / span {{ h }} / span {{ w }};">
+            <h2 class="section-heading"><button type="button" class="dash-grip" title="Drag to move. Keyboard: arrow keys move, Shift + arrow keys resize."
+                    aria-label="Move or resize {{ panels[p][0] }}: arrow keys move, Shift and arrow keys resize">⠿</button><span>{{ panels[p][0] }}</span>
+                {%- if p == 'updates' %}<a class="related-link" href="/library">Library</a>{% elif p == 'health' and data.health %}<a class="related-link" href="/sources">Sources</a>
+                {%- elif p in ('shared', 'cves', 'kev') and data[p] %}<a class="related-link" href="/dashboard/{{ p }}">See all</a>
+                {%- elif p == 'topics' %}<a class="related-link" href="/dashboard?edit=topics" id="edit-topics">Edit</a>{% if cfg.topics %}<a class="related-link" href="/dashboard/topics">See all</a>{% endif %}{% endif %}</h2>
+            <div class="dash-body">
+            {% set rows = data[p].rows if p == 'updates' else data[p] %}
+            {% if p == 'updates' and rows %}
+                <ul class="dash-list">
+                    {% for d in rows %}
+                        <li>{{ doc_link(d) }}
+                            <div class="dash-meta">{{ source_badge(d.source) }} <a href="/library?source={{ d.source | urlencode }}">{{ labels.get(d.source, d.source) }}</a>
+                                <span>{{ d.at | ago }}</span>{% if d.iocs %}<span>{{ count(d.iocs, 'indicator') }}</span>{% endif %}</div></li>
+                    {% endfor %}
+                </ul>
+            {% elif p == 'topics' and rows %}
+                <table>
+                    <thead><tr><th>Topic</th><th>New</th><th>Latest</th></tr></thead>
+                    <tbody>{% for t in rows %}
+                        <tr><td><a class="related-link" href="/dashboard/topics?topic={{ t.topic | urlencode }}">{{ t.topic }}</a></td>
+                            <td>{{ t.total }}</td>
+                            <td>{% if t.latest %}{{ doc_link(t.latest) }}
+                                <div class="topic-why">{% for text, hit in t.latest.snippet %}{% if hit %}<mark>{{ text }}</mark>{% else %}{{ text }}{% endif %}{% endfor %}</div>
+                                <span class="text-muted">{{ t.latest.at | ago }}</span>{% else %}<span class="text-muted">Nothing in this period</span>{% endif %}</td></tr>
+                    {% endfor %}</tbody>
+                </table>
+            {% elif p == 'cves' and rows %}
+                <table>
+                    <thead><tr><th>CVE</th><th>Named by</th><th>Exploited</th><th title="Chance of being attacked in the next 30 days">EPSS</th></tr></thead>
+                    <tbody>{% for c in rows %}
+                        <tr><td><a class="related-link sync-value-mono" style="white-space: nowrap;" href="/cve/{{ c.value }}" data-inspect="CVE intelligence">{{ c.value }}</a>{% if c.product %}<div class="text-muted">{{ c.product }}</div>{% endif %}</td>
+                            <td style="white-space: nowrap;"><a class="related-link" href="/library?q={{ c.value }}">{{ count(c.sources, 'source') }}</a></td>
+                            <td>{% if c.kev %}<span class="kev-badge">{{ 'Ransomware' if c.ransomware else 'Yes' }}</span>{% else %}<span class="text-muted">Not listed</span>{% endif %}</td>
+                            <td>{% if c.epss is not none %}{{ '%.1f' | format(c.epss * 100) }}%{% else %}<span class="text-muted">—</span>{% endif %}</td></tr>
+                    {% endfor %}</tbody>
+                </table>
+            {% elif p == 'shared' and rows %}
+                <table>
+                    <thead><tr><th>Indicator</th><th>Type</th><th>Reported by</th></tr></thead>
+                    <tbody>{% for o in rows %}
+                        <tr><td><a class="related-link sync-value-mono start-value" href="/?ioc={{ o.value | urlencode }}">{{ o.value }}</a></td><td class="text-muted">{{ o.type }}</td>
+                            <td><a class="related-link" href="/library?q={{ o.value | urlencode }}" style="white-space: nowrap;">{{ count(o.sources, 'source') }}</a></td></tr>
+                    {% endfor %}</tbody>
+                </table>
+            {% elif p == 'kev' and rows %}
+                <table>
+                    <thead><tr><th>CVE</th><th>Product</th><th>Added</th></tr></thead>
+                    <tbody>{% for k in rows %}
+                        <tr><td><a class="related-link sync-value-mono" style="white-space: nowrap;" href="/cve/{{ k.cve }}" data-inspect="CVE intelligence">{{ k.cve }}</a></td>
+                            <td>{% if not k.product.startswith(k.vendor) %}{{ k.vendor }} {% endif %}{{ k.product }}{% if k.ransomware %} <span class="kev-badge">Ransomware</span>{% endif %}</td>
+                            <td class="text-muted" style="white-space: nowrap;">{{ k.added }}</td></tr>
+                    {% endfor %}</tbody>
+                </table>
+            {% elif p == 'health' and rows %}
+                <table>
+                    <tbody>{% for h in rows %}
+                        <tr><td><a class="related-link" href="/sources#src-{{ h.kind }}-{{ h.id }}">{{ h.label }}</a></td>
+                            <td><span class="tag {{ 'tag-danger' if h.flag.level == 'danger' else 'tag-warn' }}" title="{{ h.flag.title }}">{{ h.flag.text }}</span></td></tr>
+                    {% endfor %}</tbody>
+                </table>
+            {% elif p == 'lookups' and rows %}
+                <table>
+                    <thead><tr><th>Score</th><th>Indicator</th><th>When</th></tr></thead>
+                    <tbody>{% for x in rows %}
+                        <tr><td class="start-num {{ {'MALICIOUS': 'text-danger', 'SUSPICIOUS': 'text-warn', 'CLEAN': 'text-ok'}.get(x.risk.level, 'text-muted') }}" title="{{ 'CVSS ' if x.type == 'cve' }}{{ x.risk.label }}">{{ '—' if x.risk.level == 'UNKNOWN' and x.type != 'cve' else x.risk.score }}</td>
+                            <td><a class="related-link sync-value-mono start-value" href="{{ '/cve/' if x.type == 'cve' else '/?ioc=' }}{{ x.value | urlencode }}">{{ x.value }}</a></td>
+                            <td class="text-muted" style="white-space: nowrap;">{{ x.at | ago }}</td></tr>
+                    {% endfor %}</tbody>
+                </table>
+            {% else %}
+                <p class="query-hint">{{ {
+                    'updates': 'Nothing new in this period. Try a longer period or more sources under Customise.',
+                    'topics': 'Follow what matters to you: press Edit and add names such as a product you use, a country or an attack group.',
+                    'cves': 'No CVE was named in this period.',
+                    'shared': 'No indicator was reported by two or more of these sources in this period.',
+                    'kev': 'The CISA list has not been downloaded yet. It loads by itself while the app is online.',
+                    'health': 'All sources are working.',
+                    'lookups': 'No lookups in the last 24 hours.'}[p] }}</p>
+            {% endif %}
+            </div>
+            <div class="dash-resize" title="Drag to resize"></div>
+        </section>
+    {% endmacro %}
+
+    {% if cfg.panels %}
+        <main class="dash-grid" id="dash-grid">
+            {% for p in boxes %}{{ panel(p) }}{% endfor %}
+        </main>
+    {% else %}
+        <p class="dash-grid query-hint">No panels chosen. Open Customise to pick some.</p>
+    {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+<script>
+    // Ticking a source switches to "Only the ones I tick"
+    // "Edit" on the topics panel opens Customise at the topics box
+    const editTopics = () => {
+        document.querySelector('.dash-settings').open = true;
+        const box = document.querySelector('[name="topics"]');
+        box.scrollIntoView({ block: 'center' });
+        box.focus({ preventScroll: true });
+    };
+    document.getElementById('edit-topics')?.addEventListener('click', (e) => { e.preventDefault(); editTopics(); });
+    if (new URLSearchParams(location.search).get('edit') === 'topics') { history.replaceState(null, '', location.pathname); editTopics(); }
+    document.querySelector('.dash-sources').addEventListener('change', () => {
+        document.querySelector('[name="follow"][value="some"]').checked = true;
+    });
+</script>
+{% endblock %}

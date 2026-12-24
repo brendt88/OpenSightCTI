@@ -142,19 +142,28 @@ class UnsafeURL(ValueError):
     pass
 
 
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")
+
+
 def ensure_public_url(url: str):
     """Refuse anything that isn't http(s) to a public internet address. Feed and article URLs come from
     users and from third-party feeds, so this stops them pointing the app at the local network."""
-    parsed = urlparse(url)
+    try:
+        parsed = urlparse(url)
+        parsed.port
+    except ValueError:
+        raise UnsafeURL("that is not a valid web address") from None
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise UnsafeURL("only http(s) URLs are allowed")
     try:
         infos = socket.getaddrinfo(parsed.hostname, parsed.port or (443 if parsed.scheme == "https" else 80),
                                    proto=socket.IPPROTO_TCP)
-    except socket.gaierror:
+    except (socket.gaierror, UnicodeError):
         raise UnsafeURL(f"cannot resolve host {parsed.hostname}") from None
     for info in infos:
         ip = ipaddress.ip_address(info[4][0].split("%")[0])
+        if ip.version == 6 and ip in _NAT64:   # an IPv4 address in IPv6 clothing: judge the IPv4 one
+            ip = ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
         if not ip.is_global or ip.is_multicast:
             raise UnsafeURL(f"{parsed.hostname} resolves to a non-public address; refusing to fetch")
 

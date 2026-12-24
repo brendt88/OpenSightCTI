@@ -5,36 +5,29 @@
 {% block content %}
     <section class="query-panel" aria-label="Paste text to extract indicators">
         <form method="POST" action="/extract" id="extract-form">
-            <label for="extract-text" class="metric-label">Paste a report, blog post, email or chat message</label>
-            <textarea id="extract-text" name="text" class="extract-textarea" spellcheck="false"
-                      placeholder="Paste any text. Defanged indicators (hxxps://evil[.]com, 1.2.3[.]4, user[@]mail[.]ru) are handled automatically."
+            {% if summary %}{% set lines = text.strip().splitlines() | length %}<details class="pasted"><summary>Pasted text <span>{{ lines }} line{{ '' if lines == 1 else 's' }}. Open to edit it and extract again</span></summary>{% endif %}
+            <textarea id="extract-text" name="text" aria-label="Text to extract indicators from" class="extract-textarea" spellcheck="false"
+                      placeholder="Paste a report, blog post, email or chat message. Defanged indicators (hxxps://evil[.]com, 1.2.3[.]4, user[@]mail[.]ru) are handled automatically."
                       required>{{ text }}</textarea>
             <div class="form-row" style="margin-top: 10px; align-items: center;">
                 <div class="input-wrapper">
                     <input type="text" name="ignore_domains" value="{{ ignore_domains }}"
-                           placeholder="Optional: domains to ignore, e.g. the report's own site (talosintelligence.com)"
+                           placeholder="Domains to ignore, e.g. the report's own site (optional)"
                            aria-label="Domains to ignore">
                 </div>
-                <button type="submit" class="btn-primary">Extract Indicators</button>
+                <button type="submit" class="btn-primary">Extract indicators</button>
             </div>
+            {% if summary %}</details>{% endif %}
         </form>
-        <div class="query-hint">
-            Runs entirely on this machine: no API calls, no quota used, and the pasted text is not stored.
-            Indicators are checked against the platform's own memory of past lookups and sightings.
-        </div>
+        {% if not summary %}<div class="query-hint">Checked on this computer and never stored.</div>{% endif %}
     </section>
 
     {% if summary %}
         <main class="workbench-card">
             <div class="workbench-header">
                 <div>
-                    <div class="ioc-eyebrow">Extraction results</div>
-                    <div class="ioc-title" style="font-family: var(--font-sans);">
-                        {{ summary.kept }} indicator{{ '' if summary.kept == 1 else 's' }} found
-                        <span class="text-muted" style="font-weight: 400; font-size: 0.85rem;">
-                            · {{ summary.suppressed }} filtered as likely false positives · {{ "{:,}".format(summary.chars) }} chars in {{ summary.ms }} ms
-                        </span>
-                    </div>
+                    <div class="ioc-title doc-page-title">{{ summary.kept }} indicator{{ '' if summary.kept == 1 else 's' }} found</div>
+                    <div class="collector-desc">{{ summary.suppressed }} filtered out as likely false positives, from {{ "{:,}".format(summary.chars) }} characters</div>
                     {% if summary.truncated %}<div class="text-warn collector-desc">Input was longer than 500,000 characters and was truncated.</div>{% endif %}
                 </div>
                 {% if summary.kept %}
@@ -42,11 +35,20 @@
                         <button type="button" class="btn-secondary" id="copy-defanged-btn" onclick="copyExport('defanged', this)">Copy defanged</button>
                         <button type="button" class="btn-secondary" id="copy-plain-btn" onclick="copyExport('value', this)">Copy plain</button>
                         <button type="button" class="btn-secondary" onclick="downloadCsv()">Download CSV</button>
+                        {% set export_page = 'Bulk Extract' %}{% set export_subject = '' %}
+                        {% include "_export_button.html" %}
                     </div>
                 {% endif %}
             </div>
 
             {% include "_ioc_results.html" %}
         </main>
+    {% else %}
+        <h2 class="section-heading">How it works</h2>
+        <dl class="start-list">
+            <div><dt>Finds</dt><dd>IP addresses, domains, links, file hashes, email addresses, CVEs and MITRE ATT&amp;CK IDs.</dd></div>
+            <div><dt>Checks</dt><dd>Each one against your saved blocklists and earlier lookups. Likely false positives are set aside, with the reason.</dd></div>
+            <div><dt>Then</dt><dd>Look up any of them, or copy and download the list.</dd></div>
+        </dl>
     {% endif %}
 {% endblock %}

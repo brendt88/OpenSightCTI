@@ -2,12 +2,12 @@
 {% if d.behaviours %}
 <section class="card-section">
     <div class="table-toolbar" style="margin-bottom: 8px;">
-        <h2 class="section-heading" style="margin: 0;" data-nav="Behaviour">What these commands do</h2>
-        <span class="query-hint" style="margin: 0;">Click an evidence line to see it highlighted in the full command; click again to come back.</span>
+        <h2 class="section-heading" style="margin: 0;">What these commands do</h2>
+        <span class="query-hint" style="margin: 0;" data-no-export>Click an evidence line to see it in the full command.</span>
     </div>
     <ul class="behaviour-list">
         {% for b in d.behaviours %}
-            <li class="behaviour" data-export='{{ {"technique": b.technique, "label": b.label, "severity": b.severity} | tojson }}'
+            <li class="behaviour" data-export='{{ {"technique": b.technique, "label": b.label, "severity": b.severity} | tojson }}'>
                 <span class="pill {{ 'MALICIOUS' if b.severity == 'high' else 'SUSPICIOUS' }}">{{ b.severity }}</span>
                 <div class="behaviour-body">
                     <div class="behaviour-label">{{ b.label }}</div>
@@ -31,7 +31,7 @@
 {% endif %}
 {% if d.layers %}
 <section class="card-section"{% if collapse_layers | default(true) %} data-collapsed{% endif %}>
-    <h2 class="section-heading" data-nav="Decoded layers">Decoded content, layer by layer</h2>
+    <h2 class="section-heading">Decoded content, layer by layer</h2>
     {% for l in d.layers %}
         <div class="decode-layer" id="decode-layer-{{ loop.index0 }}" style="margin-left: {{ [(l.depth - 1) * 24, 96] | min }}px;">
             <div class="decode-layer-head">
@@ -44,7 +44,7 @@
             <pre class="decode-output">{{ l.decoded }}</pre>
         </div>
     {% endfor %}
-    {% if d.truncated %}<div class="query-hint">Stopped after 40 decoded pieces.</div>{% endif %}
+    {% if d.truncated %}<div class="query-hint">Stopped here: there is more encoded content than the decoder follows in one go.</div>{% endif %}
 </section>
 {% endif %}
 <script>
@@ -70,6 +70,8 @@
             const ta = document.querySelector('textarea[name="text"]');
             const i = findMatch(ta.value, match, start);
             if (i < 0) return;
+            const folded = ta.closest('details');
+            if (folded) folded.open = true;
             ta.scrollIntoView({ block: 'center', behavior: 'smooth' });
             ta.focus({ preventScroll: true });
             ta.setSelectionRange(i, i + match.length);
