@@ -105,7 +105,22 @@ BEHAVIOURS = [
      "T1033", "System Owner/User Discovery", "medium"),
     (r"net\.sockets\.tcpclient|system\.net\.sockets", "Opens a raw network connection (possible reverse shell)",
      "T1095", "Non-Application Layer Protocol", "high"),
-    (r"mimikatz|sekurlsa|\blsass\b", "Goes after stored credentials (LSASS / Mimikatz)",
+    (r"\breg(?:\.exe)?\s+save\s+(?:hklm|hkey_local_machine)\\{1,2}(?:sam|security|system)\b|\bntdsutil\b|\bntds\.dit\b", "Copies the Windows password database",
+     "T1003.002", "OS Credential Dumping: Security Account Manager", "high"),
+    (r"\bnet1?(?:\.exe)?\s+(?:user|localgroup|group)\s[^\n]{1,120}\s/add\b", "Creates an account or adds one to a group",
+     "T1136", "Create Account", "high"),
+    (r"\bwevtutil(?:\.exe)?\s+(?:cl|clear-log)\b|\bclear-eventlog\b", "Clears the Windows logs to hide its tracks",
+     "T1070.001", "Indicator Removal: Clear Windows Event Logs", "high"),
+    (r"\b(?:w3wp|httpd|nginx|apache2|tomcat\d{0,2}|php-cgi|php-fpm)(?:\.exe)?\b[^\n]{0,20}(?:->|=>|\u2192|spawned|started|launched)[^\n]{0,40}\b(?:cmd|powershell|pwsh|bash|sh)(?:\.exe)?(?![\w-])|"
+     r"\bparent\w{0,20}[\"']?\s*[:=]\s*[\"']?[^\"'\n]{0,150}\b(?:w3wp|httpd|nginx|apache2|tomcat\d{0,2}|php-cgi|php-fpm)(?:\.exe)?[\"']?[\s,;]{1,12}[\"']?\w{0,30}[\"']?\s*[:=]\s*[\"']?[^\"'\n]{0,150}\b(?:cmd|powershell|pwsh|bash)\b",
+     "A website program started a command window (possible web shell)", "T1505.003", "Server Software Component: Web Shell", "high"),
+    (r"\bnet1?(?:\.exe)?\s+(?:user|group|accounts)\b[^\n]{0,80}\s/dom(?:ain)?\b", "Lists the accounts of the company network",
+     "T1087.002", "Account Discovery: Domain Account", "medium"),
+    (r"\brclone(?:\.exe)?\s+(?:copy|sync|move|config)\b", "Copies files to cloud storage with rclone",
+     "T1567.002", "Exfiltration Over Web Service: Exfiltration to Cloud Storage", "high"),
+    # lsass.exe on its own is a normal Windows program: only reading or dumping it is an attack
+    (r"mimikatz|sekurlsa|\bcomsvcs(?:\.dll)?\b[^\n]{0,40}(?:minidump|#[+-]?24)|\blsass\b[^\n]{0,60}(?:\bdump|\bminidump|\bmemory\b|\baccess|\.dmp\b)|"
+     r"\b(?:procdump\w*|dump\w*|access(?:ed|ing)?)\b[^\n]{0,60}\blsass\b", "Goes after stored credentials (LSASS / Mimikatz)",
      "T1003.001", "OS Credential Dumping: LSASS Memory", "high"),
 ]
 _OFFICE = re.compile(r"(?i)\b(winword|excel|powerpnt|outlook|onenote)\.exe\b")

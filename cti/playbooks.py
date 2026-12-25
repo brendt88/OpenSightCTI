@@ -12,6 +12,7 @@ import json
 import re
 from pathlib import Path
 
+from . import blocking
 from .export import select, clean_asset, _clean_rows
 from .extract import defang
 
@@ -26,7 +27,12 @@ FACT_LABELS = {
     "persistence": "persistence created by the commands", "credential_theft": "credential theft behaviour",
     "signal:login": "sign-in / logon alert wording", "signal:mailbox": "mailbox rule / forwarding wording",
     "verdict:false_positive": "your verdict: false positive", "verdict:benign_true_positive": "your verdict: benign true positive",
-    "nothing_bad": "nothing malicious found", "clean": "a CLEAN verdict",
+    "harmless": "only known-good services and well-known sites, and nothing that reports an attack",
+    "signal:credential": "the alert reports stolen passwords", "signal:ransomware": "the alert reports ransomware",
+    "signal:exfil": "the alert reports data leaving", "signal:malware": "the alert reports malware",
+    "signal:privilege": "the alert reports new administrator rights", "signal:lateral": "the alert reports movement between computers",
+    "signal:phish": "the alert describes phishing", "signal:script": "a command window that opened by itself",
+    "signal:cve": "vulnerabilities named in the text",
 }
 SCRIPT_TECHNIQUES = ("T1059", "T1204.002", "T1027", "T1140")
 PAYLOAD_EXT = re.compile(r"\.(exe|dll|scr|msi|ps1|psm1|bat|cmd|vbs|vbe|js|jse|hta|wsf|lnk|iso|img|zip|rar|7z|jar)(\?|$)", re.I)
@@ -38,7 +44,8 @@ TEXT_SIGNALS = {
                         r"mfa (?:fatigue|push|spam|denied)|password spray|brute.?force|multiple failed (?:log ?ons?|logins?|sign-?ins?)|"
                         r"\b(?:4625|4771)\b|token (?:theft|replay)|legacy auth|suspicious (?:log ?on|login|sign-?in)", re.I),
     "email": re.compile(r"(?im)^(?:from|subject|reply-to|return-path)\s*:.+(?:\r?\n(?:.*\r?\n){0,5}?)"
-                        r"^(?:to|subject|from|reply-to|date)\s*:|reported (?:phishing|suspicious) (?:email|message)|user[- ]reported phish"),
+                        r"^(?:to|subject|from|reply-to|date)\s*:|\bsender\w*[\"']?\s*[:=][^\n]{1,200}@[\s\S]{1,300}?\bsubject[\"']?\s*[:=]|"
+                        r"reported (?:phishing|suspicious) (?:email|message)|user[- ]reported phish"),
     "mailbox": re.compile(r"inbox rule|mail forwarding|forwarding rule|new-inboxrule|set-mailbox|oauth (?:app|consent)", re.I),
 }
 
@@ -87,13 +94,13 @@ def facts(ctx):
         "has_urls": bool(sel["urls"]),
         "c2": bool(C2_WORDS.search(reasons)),
         "payload": "payload_delivery" in reasons or any(PAYLOAD_EXT.search(u) for u in sel["urls"]),
-        "malicious": ctx.get("level") == "MALICIOUS", "clean": ctx.get("level") == "CLEAN",
+        "malicious": ctx.get("level") == "MALICIOUS", # "Nothing found" is no reason to call an alert false: something has to be known-good
+        "harmless": ctx.get("level") == "CLEAN" and not techniques and not ctx.get("signals")
+                    and ctx.get("severity") not in ("High", "Critical"),
         "script": any(t.startswith(SCRIPT_TECHNIQUES) for t in techniques),
         "persistence": any(t in ("T1053.005", "T1547.001", "T1543.003") for t in techniques),
         "credential_theft": any(t.startswith(("T1003", "T1555", "T1056")) for t in techniques),
         "hidden": any(r.get("hidden") for r in rows),
-        "nothing_bad": not bad and not techniques and not any(x.get("severity") == "high" for x in findings)
-                       and not any(r.get("implicated") for r in sel["rows"]),
         "has_unknowns": any(r["level"] == "UNKNOWN" for r in rows),
         "has_host": bool(asset["host"]), "has_user": bool(asset["user"]),
         "has_sender_domains": bool(email.get("sender_domains")), "has_sender_addresses": bool(email.get("sender_addresses")),
@@ -116,15 +123,16 @@ def _list(values, ioc_type=None, limit=4):
     return ", ".join(vals[:limit]) + more
 
 
-def _vars(sel, asset, email):
+def _vars(sel, asset, email, block):
     hashes = [h for v in sel["hashes"].values() for h in v]
     sender = email.get("from") or ""
     m = re.search(r"[\w.+-]+@[\w.-]+", sender)
     return {
         "host": asset["host"] or "the affected host", "user": asset["user"] or "the affected user",
         "internal_ip": asset["ip"] or "the host's IP", "alert_time": asset["time"] or "the alert time",
-        "bad_ips": _list(sel["ips"], "ip") or "the malicious IPs",
-        "bad_domains": _list(sel["domains"], "domain") or "the malicious domains",
+        # Every playbook uses these two in a "block" step, so shared addresses are not in them (cti/blocking.py)
+        "bad_ips": _list(block["ips"], "ip") or "the malicious IPs",
+        "bad_domains": _list(block["domains"], "domain") or "the malicious domains",
         "urls": _list(sel["urls"], "url", 3) or "the download addresses",
         "hashes": _list([h[:16] + "…" for h in hashes], None, 3) or "the file hash",
         "sender": defang(m.group(0), "email") if m else "the sender",
@@ -156,17 +164,27 @@ def recommend(ctx, chosen=None):
         score = sum(int(t.get("score", 1)) for t in hits)
         scored.append((score, -i, book, [_label(t["if"]) for t in hits]))
     scored.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    if scored and scored[0][0] <= 0:   # nothing fits: general steps, not whichever playbook happens to come first
+        scored.sort(key=lambda x: not x[2].get("fallback"))
     options = [{"id": b["id"], "title": b["title"], "score": s, "why": why} for s, _, b, why in scored]
     if not options:
         return {"options": [], "playbook": None}
     pick = next((o for o in options if o["id"] == chosen), None) or options[0]
     book = next(b for b in books if b["id"] == pick["id"])
-    values = _Safe(_vars(sel, asset, email))
+    block = blocking.split(sel)
+    values = _Safe(_vars(sel, asset, email, block))
+    # The steps to show. "bad_ip" chose the playbook; a block step needs an address that can be blocked
+    show = {**f, "bad_ip": bool(block["ips"]), "bad_domain": bool(block["domains"])}
+    warn = bool(block["shared"])
     phases = []
     for ph in book["phases"]:
+        blocks = any("{bad_ips}" in st["text"] or "{bad_domains}" in st["text"] for st in ph.get("steps", []))
         steps = [{"id": st["id"], "text": st["text"].format_map(values), "decision": bool(st.get("decision")),
                   "critical": bool(st.get("critical")), "query": st.get("query") if st.get("query") in ("kql", "spl") else None}
-                 for st in ph.get("steps", []) if not st.get("when") or f.get(st["when"])]
+                 for st in ph.get("steps", []) if not st.get("when") or show.get(st["when"])]
+        if warn and blocks:
+            steps.append({"id": "shared_address", "text": blocking.advice(block["shared"]), "decision": False, "critical": True, "query": None})
+            warn = False
         if steps:
             phases.append({"name": ph["name"], "steps": steps})
     return {"options": options, "suggested": options[0]["id"],

@@ -4,6 +4,7 @@
   "summary": "A script (PowerShell, macro, script engine) ran attacker commands. Contain the host, work out what the script did, and stop the next stage.",
   "triggers": [
     {"if": "script", "score": 4},
+    {"if": "signal:script", "score": 4},
     {"if": "behaviour:T1204.002", "score": 2},
     {"if": "hidden", "score": 1},
     {"if": "persistence", "score": 1}

@@ -14,14 +14,14 @@
         <form method="POST" action="/soc/email" enctype="multipart/form-data">
             {% set done = r and not r.error %}
             {% if done %}{% set lines = text.strip().splitlines() | length %}<details class="pasted"><summary>{{ 'Uploaded email' if filename else 'Pasted email' }} <span>{% if filename %}{{ filename }}. {% else %}{{ lines }} line{{ '' if lines == 1 else 's' }}. {% endif %}Open to edit it and check again</span></summary>{% endif %}
+            <div class="input-tools">
+                <label class="btn-secondary upload-btn"><input type="file" name="eml" accept=".eml" onchange="this.parentNode.lastElementChild.textContent = 'Reading the file…'; this.form.submit()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><polyline points="7 9 12 4 17 9"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg><span>Upload an .eml file</span></label>
+                {% if not done %}<button type="button" class="btn-secondary" id="use-example">Use an example</button>{% endif %}
+            </div>
             <textarea name="text" class="extract-textarea" style="min-height: 170px;" spellcheck="false"
                       placeholder="Paste the full message source: headers (Received:, Authentication-Results:, From: …) and the body.">{{ text }}</textarea>
             <div class="form-row" style="margin-top: 10px; align-items: center;">
                 <button type="submit" class="btn-primary">Analyse</button>
-                {% if not done %}<button type="button" class="btn-secondary" id="use-example">Use an example</button>{% endif %}
-                <label class="upload-label">or upload an .eml file
-                    <input type="file" name="eml" accept=".eml" onchange="this.form.submit()">
-                </label>
             </div>
             {% if done %}</details>{% endif %}
         </form>

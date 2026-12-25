@@ -12,6 +12,7 @@ from . import bluesky, db, github, library, rss, telegram
 from .db import connect
 from .extract import defang
 from .feeds import describe as describe_feed_match, match_many
+from .publishers import KIND_SQL
 
 META_KEY = "dashboard"
 PANELS = {   # key: (title, what it shows)
@@ -218,16 +219,16 @@ def _seen_in(cfg, choices, types, kinds, at_least, limit):
     with connect() as conn:
         conn.row_factory = sqlite3.Row
         return [dict(r) for r in conn.execute(
-            f"""SELECT o.id, o.type, o.value, COUNT(DISTINCT s.source) AS sources
+            f"""SELECT o.id, o.type, o.value, COUNT(DISTINCT publisher(s.source)) AS sources
                 FROM sightings s JOIN observables o ON o.id = s.observable_id
-                WHERE o.type IN ({','.join('?' * len(types))}) AND s.kind IN ({','.join('?' * len(kinds))}) AND {cond}
+                WHERE o.type IN ({','.join('?' * len(types))}) AND {KIND_SQL} IN ({','.join('?' * len(kinds))}) AND {cond}
                   AND COALESCE(substr(s.observed_at, 1, 10), date(s.recorded_at, 'unixepoch')) >= ?
                 GROUP BY o.id HAVING sources >= ? ORDER BY sources DESC, MAX(s.recorded_at) DESC LIMIT ?""",
             (*types, *kinds, *params, _since(cfg["days"])[:10], at_least, limit))]
 
 
 def _evidence(cfg, choices, rows, kinds):
-    """Adds r["seen_by"]: the newest mention per source, with the article it is in, for the same sources and period."""
+    """Adds r["seen_by"]: the newest mention per publisher, with the article it is in, for the same sources and period."""
     cond, params = _source_filter(cfg, "s.source", choices)
     by_id = {r["id"]: r for r in rows}
     for r in rows:
@@ -240,9 +241,9 @@ def _evidence(cfg, choices, rows, kinds):
                 f"""SELECT s.observable_id, s.source, MAX(COALESCE(substr(s.observed_at, 1, 10), date(s.recorded_at, 'unixepoch'))) AS day,
                            (SELECT d.id FROM documents d WHERE d.source = s.source AND (d.url = s.source_ref OR d.external_id = s.source_ref) LIMIT 1)
                     FROM sightings s
-                    WHERE s.observable_id IN ({','.join('?' * len(chunk))}) AND s.kind IN ({','.join('?' * len(kinds))}) AND {cond}
+                    WHERE s.observable_id IN ({','.join('?' * len(chunk))}) AND {KIND_SQL} IN ({','.join('?' * len(kinds))}) AND {cond}
                       AND COALESCE(substr(s.observed_at, 1, 10), date(s.recorded_at, 'unixepoch')) >= ?
-                    GROUP BY s.observable_id, s.source ORDER BY day DESC""",
+                    GROUP BY s.observable_id, publisher(s.source) ORDER BY day DESC""",
                 (*chunk, *kinds, *params, _since(cfg["days"])[:10])).fetchall()
             for obs, source, day, doc in found:
                 by_id[obs]["seen_by"].append({"source": source, "day": day, "doc": doc})
@@ -294,7 +295,7 @@ def see_all(panel: str, cfg: dict, choices: list, ioc_type: str = "", topic: str
             total = conn.execute("SELECT COUNT(*) FROM kev_catalog").fetchone()[0]
             rows = [dict(r) for r in conn.execute(
                 """SELECT k.cve_id AS value, k.vendor, k.product, k.name, k.date_added AS added, k.ransomware_use = 'Known' AS ransomware,
-                          (SELECT COUNT(DISTINCT s.source) FROM observables o JOIN sightings s ON s.observable_id = o.id
+                          (SELECT COUNT(DISTINCT publisher(s.source)) FROM observables o JOIN sightings s ON s.observable_id = o.id
                            WHERE o.type = 'cve' AND o.value = k.cve_id) AS sources
                    FROM kev_catalog k ORDER BY k.date_added DESC, k.cve_id DESC LIMIT ?""", (MAX_SHOWN,))]
     elif panel == "cves":

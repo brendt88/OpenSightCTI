@@ -20,6 +20,7 @@ from email.utils import getaddresses, parsedate_to_datetime
 
 from lxml import etree, html as lxml_html
 
+from . import redirects
 from .extract import refang_text, registrable_domain
 from .feeds import url_host
 from .lookalike import BRANDS, FREE_MAIL, brand_claims as _brand_claims, lookalike as _lookalike
@@ -444,6 +445,9 @@ def _analyse(raw) -> dict:
         host = (url_host(href) or "") if href.lower().startswith(("http://", "https://")) else ""
         if not host:
             continue
+        behind = redirects.target(href)     # google.com/url?q=...: judge the address behind it
+        if behind:
+            href, host = behind, url_host(behind) or host
         links.append(href)
         shown = _DOMAIN_IN_TEXT.search(visible)
         if shown and "." in shown.group(1) and _reg(shown.group(1).lower()) != _reg(host):
@@ -453,7 +457,7 @@ def _analyse(raw) -> dict:
               f"The link reads \"{visible[:80]}\" but actually goes to {host}.")
     attachments += _named_in_text(f"{text_body}\n{_TAGS.sub(' ', html_body)}", [a["name"] for a in attachments])
     all_text = f"{subject}\n{text_body}\n{_TAGS.sub(' ', html_body)}"
-    url_hosts = {url_host(u) or "" for u in links + re.findall(r"https?://[^\s\"'<>)]+", all_text)}
+    url_hosts = {url_host(redirects.target(u) or u) or "" for u in links + re.findall(r"https?://[^\s\"'<>)]+", all_text)}
     url_hosts.discard("")
     for h in sorted(url_hosts):
         if _public_ip(h) or re.fullmatch(r"[\d.]+", h):

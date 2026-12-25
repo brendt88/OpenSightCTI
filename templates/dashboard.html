@@ -85,7 +85,7 @@
                 <div class="metric-cell">
                     <div class="metric-label">VirusTotal detections</div>
                     {% if report.vt.available == false or not report.vt.total_engines %}
-                        <div class="metric-val text-muted">No answer</div>
+                        <div class="metric-val text-muted">{{ 'Never seen' if report.vt.not_found or 'not found in' in (report.vt.error or '') else 'No answer' }}</div>
                     {% else %}
                         <div class="metric-val mono">{{ report.vt.malicious }} / {{ report.vt.total_engines }}</div>
                         <div class="ratio-bar" role="img" aria-label="{{ report.vt.malicious }} of {{ report.vt.total_engines }} engines say malicious{% if report.vt.suspicious %}, {{ report.vt.suspicious }} say suspicious{% endif %}">
@@ -240,7 +240,9 @@
                         <div class="sync-row">
                             <span class="sync-label">VirusTotal</span>
                             {% if report.vt.available == false %}
-                                <span class="text-muted">Unavailable</span>
+                                <span class="text-muted">{{ 'Never seen' if report.vt.not_found or 'not found in' in (report.vt.error or '') else 'Unavailable' }}</span>
+                            {% elif report.vt.verdict == 'CLEAN' %}
+                                <span class="text-muted">Nothing bad found</span>
                             {% else %}
                                 <span class="pill {{ report.vt.verdict }}">{{ report.vt.verdict }} ({{ report.vt.malicious }})</span>
                             {% endif %}
@@ -248,7 +250,11 @@
 
                         <div class="sync-row">
                             <span class="sync-label">AlienVault OTX</span>
-                            {% if report.otx.available %}
+                            {% if report.otx.available and report.otx.whitelisted %}
+                                <span class="text-ok">Known benign</span>
+                            {% elif report.otx.available and report.otx.verdict == 'CLEAN' %}
+                                <span class="text-muted">Nothing bad found</span>
+                            {% elif report.otx.available %}
                                 <span class="pill {{ report.otx.verdict }}">{{ report.otx.verdict }} ({{ report.otx.pulse_count }})</span>
                             {% else %}
                                 <span class="text-muted">Unavailable</span>
@@ -381,7 +387,7 @@
                     <div id="vt-tab" class="tab-content active" role="tabpanel">
                         <p class="tab-about">Antivirus engines and blocklists that checked it, and what they said.</p>
                         {% if report.vt.available == false %}
-                            <p class="query-hint">VirusTotal unavailable: {{ report.vt.error }}</p>
+                            <p class="query-hint">{{ 'VirusTotal has never seen this.' if report.vt.not_found or 'not found in' in (report.vt.error or '') else 'VirusTotal unavailable: ' ~ report.vt.error }}</p>
                         {% elif report.vt.flagging_vendors %}
                             <div class="table-toolbar">
                                 <span class="metric-label">Engines that flagged it</span>
@@ -682,7 +688,7 @@
                                         {% for s in intel.sightings %}
                                         <tr>
                                             <td class="sync-value-mono">{% if source_badge(s.source) %}{{ source_badge(s.source) }}<div>{{ s.source.split(':', 1)[1] }}</div>{% else %}{{ s.source }}{% endif %}</td>
-                                            <td class="text-muted" title="{{ {'assessment': 'A verdict or scan result from the source', 'report': 'Listed as an indicator in a published report (defanged by the author, or a hash/IP)', 'mention': 'Appeared in the text, but not marked as an indicator by the author', 'claimed_target': 'A hacktivist or extortion channel named this as its VICTIM. Says nothing bad about the indicator itself; useful if it is yours'}.get(s.kind, '') }}">{% if s.kind == 'claimed_target' %}<span class="tag tag-warn">claimed target</span>{% else %}{{ s.kind }}{% endif %}</td>
+                                            <td class="text-muted" title="{{ {'assessment': 'A verdict or scan result from the source', 'report': 'Listed as an indicator in a published report (defanged by the author, or a hash/IP)', 'mention': 'Appeared in the text, or in a Bluesky post by an account you do not follow. Not proof of anything', 'claimed_target': 'A hacktivist or extortion channel named this as its VICTIM. Says nothing bad about the indicator itself; useful if it is yours'}.get(s.kind, '') }}">{% if s.kind == 'claimed_target' %}<span class="tag tag-warn">claimed target</span>{% else %}{{ s.kind }}{% endif %}</td>
                                             <td>{% if s.verdict %}<span class="pill {{ s.verdict }}">{{ s.verdict }}</span>{% else %}<span class="text-muted">&mdash;</span>{% endif %}</td>
                                             <td>
                                                 {% if s.source.startswith('rss:') and s.source_ref.startswith(('http://', 'https://')) %}

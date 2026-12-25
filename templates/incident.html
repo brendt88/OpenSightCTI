@@ -1,0 +1,173 @@
+{% extends "_layout.html" %}
+
+{% block title %}Incident View · OpenSightCTI{% endblock %}
+{% block body_attrs %} data-copy-title="Incident"{% endblock %}
+
+{% macro day(t) -%}{% if t %}{{ t.strftime('%d %b %H:%M').lstrip('0') }}{% else %}<span class="text-muted">No time</span>{% endif %}{%- endmacro %}
+{% macro severity(s) -%}{% if s %}<span class="pill as-written {{ {'Critical': 'MALICIOUS', 'High': 'MALICIOUS', 'Medium': 'SUSPICIOUS', 'Low': 'UNKNOWN'}.get(s, 'INFO') }}">{{ s }}</span>{% else %}<span class="text-muted">Not given</span>{% endif %}{%- endmacro %}
+{% macro names(list, most=3) -%}{% for n in list[:most] %}{{ n.name if n.name is defined else n }}{{ ', ' if not loop.last }}{% endfor %}{% if list | length > most %} and {{ list | length - most }} more{% endif %}{%- endmacro %}
+{% macro plural(n, word) -%}{{ "{:,}".format(n) }} {{ word }}{{ '' if n == 1 else 's' }}{%- endmacro %}
+
+{% macro listing(groups) %}
+    <div class="table-wrap"><table class="incident-list">
+        <thead><tr><th>Severity</th><th>Incident</th><th>Alerts</th><th>Computers</th><th>Accounts</th><th>First alert (UTC)</th></tr></thead>
+        <tbody>{% for x in groups %}
+            <tr{% if x.id == inc.id %} class="chosen" aria-current="true"{% endif %}>
+                <td data-label="Severity">{{ severity(x.severity) }}</td>
+                <td class="incident-name"><a class="related-link" href="/soc/incident?r={{ code }}&amp;i={{ x.id }}">{{ x.title }}</a>{% if x.found %}<div class="text-warn collector-desc">{{ x.found[0] }}{% if x.found | length > 1 %} and {{ x.found | length - 1 }} more{% endif %}</div>{% endif %}{% if x.scanner %}<div class="text-muted collector-desc">Looks like your own vulnerability scanner</div>{% endif %}{% if x.bad %}<div class="text-warn collector-desc">{{ plural(x.bad, 'known-bad indicator') }}</div>{% endif %}</td>
+                <td data-label="Alerts">{{ x.count }}</td><td data-label="Computers">{{ names(x.hosts, 2) or '—' }}</td><td data-label="Accounts">{{ names(x.users, 2) or '—' }}</td><td data-label="First alert">{{ day(x.first) }}</td>
+            </tr>
+        {% endfor %}</tbody>
+    </table></div>
+{% endmacro %}
+
+{% block content %}
+    <section class="query-panel" aria-label="Load alerts">
+        <form method="POST" action="/soc/incident" id="incident-form" enctype="multipart/form-data">
+            {% if inc %}<details class="pasted"><summary>{{ 'Uploaded alerts' if filename else 'Pasted alerts' }} <span>{% if filename %}{{ filename }}. {% endif %}{{ plural(read.alerts | length, 'alert') }}. Open to load others</span></summary>{% endif %}
+            <div class="input-tools">
+                <label class="btn-secondary upload-btn"><input type="file" name="file" accept=".json,.jsonl,.ndjson,.csv,.txt,.log" onchange="this.parentNode.lastElementChild.textContent = 'Reading the file…'; this.form.submit()"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><polyline points="7 9 12 4 17 9"/><path d="M4 15v4a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-4"/></svg><span>Upload a file</span></label>
+                {% if not inc %}<button type="button" class="btn-secondary" id="use-example">Use an example</button>{% endif %}
+            </div>
+            <textarea name="text" class="extract-textarea" style="min-height: 170px;" spellcheck="false" aria-label="Alerts"
+                      placeholder="Paste alerts here: a JSON or CSV export, or several alerts under each other">{{ text }}</textarea>
+            <div class="form-row" style="margin-top: 10px; align-items: center;">
+                <input type="text" name="ignore_domains" value="{{ ignore_domains }}" style="max-width: 460px;"
+                       placeholder="Your own domains to ignore, e.g. acme.com (optional)" aria-label="Domains to ignore">
+                <button type="submit" class="btn-primary">Find incidents</button>
+            </div>
+            {% if inc %}</details>{% endif %}
+        </form>
+        {% if not inc %}<div class="query-hint">Checked on this computer and never saved to disk.</div>{% endif %}
+    </section>
+
+    {% if problem %}<div class="notice-banner">{{ problem }}</div>
+    {% elif not_alerts %}
+        <section class="query-panel not-alert" aria-live="polite">
+            <h2 class="section-heading">These do not look like alerts</h2>
+            <p>No computers, accounts, addresses, files or alert details were found. Paste a JSON or CSV export from your SIEM, or the alerts as text.</p>
+        </section>
+    {% elif inc %}
+        {% if read.total > read.alerts | length %}<div class="notice-banner">Only the first {{ "{:,}".format(max_alerts) }} of {{ "{:,}".format(read.total) }} alerts were read. Export a shorter period to see the rest.</div>{% endif %}
+        {% if read.bad %}<div class="notice-banner">{{ plural(read.bad, 'line') }} could not be read properly. Check that the export is complete.</div>{% endif %}
+
+        <section class="query-panel" id="incidents">
+            <h2 class="section-heading">{% if found.groups %}{{ plural(found.groups | length, 'incident') }}{% if found.singles %} and {{ plural(found.singles | length, 'single alert') }}{% endif %}{% elif read.alerts | length == 1 %}Only one alert here{% else %}No alerts belong together{% endif %} <span class="count">from {{ plural(read.alerts | length, 'alert') }}</span></h2>
+            {% if found.groups %}{{ listing(found.groups[:50]) }}
+                {% if found.groups | length > 50 %}<p class="query-hint">The 50 most serious incidents are listed.</p>{% endif %}{% endif %}
+            {% if found.singles %}
+                <details class="about incident-singles"{% if not found.groups or inc.count == 1 %} open{% endif %}><summary>{{ plural(found.singles | length, 'single alert') }}, not connected to anything</summary>
+                    {{ listing(found.singles[:200]) }}
+                    {% if found.singles | length > 200 %}<p class="query-hint">The 200 most serious are listed.</p>{% endif %}
+                </details>
+            {% endif %}
+            {% if skipped or found.not_used %}
+                <div class="incident-unused">
+                    {% for kind, value in skipped %}
+                        <form method="POST" action="/soc/incident/{{ code }}/join"><input type="hidden" name="kind" value="{{ kind }}"><input type="hidden" name="value" value="{{ value }}"><input type="hidden" name="i" value="{{ inc.id }}"><input type="hidden" name="use" value="1">
+                            <span>You stopped joining alerts by <span class="sync-value-mono">{{ value }}</span></span> <button type="submit" class="btn-secondary">Undo</button></form>
+                    {% endfor %}
+                    {% for u in found.not_used[:10] %}<p class="query-hint">Not used to join alerts, because it is in {{ u.count }} of {{ read.alerts | length }}: <span class="sync-value-mono">{{ u.value }}</span></p>{% endfor %}
+                </div>
+            {% endif %}
+        </section>
+
+        <section class="triage-headline verdict-header verdict-{{ lvl }}" id="incident" aria-live="polite" data-behaviour="{{ t.behaviour_text }}"{% if t.base %} data-base-level="{{ t.base[0] }}" data-base-text="{{ t.base[1] }}"{% endif %}>
+            <div class="verdict-score word {{ lvl }}"><span class="verdict-label" id="headline-level">{{ lvl }}</span></div>
+            <div class="verdict-main">
+                <div class="ioc-eyebrow">{{ plural(inc.count, 'alert') }} · {{ plural(inc.hosts | length, 'computer') }} · {{ plural(inc.users | length, 'account') }}</div>
+                <div class="incident-title" role="heading" aria-level="2">{{ inc.title }}</div>
+                <div class="triage-headline-text" id="headline-text">{{ t.headline[1] }}</div>
+                <div class="verdict-pills">
+                    {% for level in ['MALICIOUS', 'SUSPICIOUS', 'UNKNOWN', 'CLEAN'] %}
+                        <a class="pill {{ level }} count-link" href="#indicators" data-filter="{{ level }}" data-n="{{ t.counts[level] }}" title="Show only these in the table"><span data-count="{{ level }}">{{ t.counts[level] }}</span>&nbsp;{{ level | lower }}</a>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="header-actions">
+                {% set export_page = 'Incident' %}{% set export_subject = '' %}
+                {% include "_export_button.html" %}
+            </div>
+        </section>
+        {% if t.errors %}<div class="notice-banner">{{ t.errors | join(' · ') }}</div>{% endif %}
+
+        <main class="workbench-card">
+            <section class="card-section" id="timeline">
+                <div class="table-toolbar"><h2 class="section-heading" style="margin: 0;">Timeline</h2></div>
+                <div class="table-wrap"><table class="incident-list timeline">
+                    <thead><tr><th>Time (UTC)</th><th>Alert</th><th>Severity</th><th>Computers</th><th>Accounts</th></tr></thead>
+                    <tbody>{% for r in timeline %}
+                        <tr>
+                            <td data-label="Time" class="nowrap">{{ day(r.time) }}{% if r.count > 1 %}<div class="text-muted collector-desc">{{ r.count }} times{% if r.last and r.last != r.time %}, until {{ day(r.last) }}{% endif %}</div>{% endif %}</td>
+                            <td class="incident-name">{{ r.title }}{% for x in r.found %}<div class="text-warn collector-desc">{{ x }}</div>{% endfor %}
+                                <details class="alert-text" data-no-export><summary>Show alert</summary><pre>{{ r.text[:4000] }}</pre></details></td>
+                            <td data-label="Severity">{{ severity(r.severity) }}</td><td data-label="Computers">{{ names(r.hosts) or '—' }}</td><td data-label="Accounts">{{ names(r.users) or '—' }}</td>
+                        </tr>
+                    {% endfor %}</tbody>
+                </table></div>
+                {% if timeline_total > timeline | length %}<p class="query-hint">The first {{ timeline | length }} of {{ timeline_total }} rows.</p>{% endif %}
+                {% if inc.undated and inc.count > 1 %}<p class="query-hint">{{ plural(inc.undated, 'alert') }} had no time that could be read.</p>{% endif %}
+            </section>
+
+            {% if inc.why %}
+            <section class="card-section" id="why-joined">
+                <div class="table-toolbar"><h2 class="section-heading" style="margin: 0;">Why these belong together</h2></div>
+                <div class="table-wrap"><table class="incident-list">
+                    <thead><tr><th>In common</th><th>Value</th><th>Alerts</th><th>Actions</th></tr></thead>
+                    <tbody>{% for w in inc.why[:40] %}
+                        <tr><td data-label="In common">{{ w.label }}</td><td class="sync-value-mono incident-value">{{ w.value }}</td><td data-label="Alerts">{{ w.alerts }}</td>
+                            <td><form method="POST" action="/soc/incident/{{ code }}/join"><input type="hidden" name="kind" value="{{ w.kind }}"><input type="hidden" name="value" value="{{ w.key }}"><input type="hidden" name="i" value="{{ inc.id }}">
+                                <button type="submit" class="btn-secondary" title="Use this when it links alerts that have nothing to do with each other">Do not join by this</button></form></td></tr>
+                    {% endfor %}</tbody>
+                </table></div>
+                {% if inc.why | length > 40 %}<p class="query-hint">The 40 strongest of {{ inc.why | length }}.</p>{% endif %}
+            </section>
+            {% endif %}
+
+            {% if inc.hosts or inc.users or inc.ips %}
+            <section class="card-section" id="affected">
+                <div class="table-toolbar"><h2 class="section-heading" style="margin: 0;">Computers and accounts</h2></div>
+                <div class="table-wrap"><table class="compact">
+                    <thead><tr><th>Type</th><th>Name</th><th>Alerts</th></tr></thead>
+                    <tbody>{% for label, list in [('Computer', inc.hosts), ('Account', inc.users), ('Internal address', inc.ips)] %}{% for n in list[:100] %}
+                        <tr><td>{{ label }}</td><td class="sync-value-mono incident-value">{{ n.name }}</td><td>{{ n.alerts }}</td></tr>
+                    {% endfor %}{% endfor %}</tbody>
+                </table></div>
+            </section>
+            {% endif %}
+
+            {% if t.reports %}{% include "_alert_reports.html" %}{% endif %}
+            {% include "_triage_indicators.html" %}
+            {% if t.decoded.layers or t.decoded.behaviours %}{% set d = t.decoded %}{% include "_decoded.html" %}{% endif %}
+            {% if files %}{% include "_files.html" %}{% endif %}
+            {% include "_known_sites.html" %}
+            {% if t.cves %}{% include "_alert_cves.html" %}{% endif %}
+            {% include "_playbook_panel.html" %}
+            {% include "_export_panel.html" %}
+        </main>
+    {% else %}
+        <h2 class="section-heading">How it works</h2>
+        <dl class="start-list">
+            <div><dt>Accepts</dt><dd>Up to {{ "{:,}".format(max_alerts) }} alerts: a JSON or CSV export from Splunk, Sentinel, Defender, Elastic, Wazuh and others, or alerts pasted under each other.</dd></div>
+            <div><dt>Joins</dt><dd>Alerts that share a computer, an account, an internal address, or a suspicious address or file, close together in time. You see why, and can switch a reason off.</dd></div>
+            <div><dt>Then</dt><dd>Each incident gets a timeline, one playbook, and one ticket with searches for all its computers and accounts.</dd></div>
+        </dl>
+    {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+    document.getElementById('use-example')?.addEventListener('click', async () => {
+        const box = document.querySelector('#incident-form textarea');
+        const resp = await fetch('/sample/incident');
+        if (resp.ok) { box.value = await resp.text(); box.focus(); box.scrollTop = 0; }
+    });
+</script>
+<script src="{{ url_for('static', filename='js/sections.js') }}"></script>
+<script src="{{ url_for('static', filename='js/triage.js') }}"></script>
+<script src="{{ url_for('static', filename='js/ai_privacy.js') }}"></script>
+<script src="{{ url_for('static', filename='js/export.js') }}"></script>
+{% if kept_state %}<script type="application/json" id="kept-state">{{ kept_state | tojson }}</script>{% endif %}
+<script src="{{ url_for('static', filename='js/playbook.js') }}"></script>
+<script src="{{ url_for('static', filename='js/keep.js') }}"></script>
+{% endblock %}

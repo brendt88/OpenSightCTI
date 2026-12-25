@@ -95,7 +95,7 @@ async function previewDraft() {
         document.getElementById('exp-ai-removed').textContent = 'Removed or masked: '
             + (r.removed.length ? r.removed.join('; ') : 'nothing needed masking') + '.';
         document.getElementById('exp-ai-preview').hidden = false;
-        status.textContent = 'Check what will be sent, then Send to Gemini.';
+        status.textContent = (r.caution ? r.caution + ' ' : '') + 'Check what will be sent, then Send to Gemini.';
     } catch (e) {
         status.textContent = 'Could not prepare the draft: ' + e.message;
     }
@@ -130,7 +130,7 @@ async function sendDraft() {
         warn.replaceChildren(...r.warnings.map((w) => Object.assign(document.createElement('li'), { textContent: w })));
         warn.hidden = !r.warnings.length;
         document.querySelector('.export-tab[data-tab="draft"]').hidden = false;
-        status.textContent = r.warnings.length ? `Draft ready: ${r.warnings.length} item(s) to check` : 'Draft ready: every indicator matches the findings';
+        status.textContent = r.warnings.length ? `Draft ready: ${r.warnings.length} item(s) to check` : 'Draft ready: the addresses and the verdict match the findings';
         showExportTab('draft', true);
     } catch (e) {
         status.textContent = e.message + ' The rule-based ticket is unchanged.';

@@ -8,6 +8,8 @@ A real alert must never be blocked by this guess, so the page always offers to c
 """
 import re
 
+from .alertread import described, reports
+
 # Field names found in alerts and logs (key: value, key=value, JSON). Everyday ones (title, date, time, name) are left out.
 _FIELD = re.compile(
     r"""(?i)(?<![\w.])["']?(alert(?:_?(?:id|name|title|type))?|rule(?:_?(?:id|name))?|signature|severity|risk_?(?:level|score)|"""
@@ -35,12 +37,16 @@ def _security_words(text: str) -> bool:
     return len(set(hits)) >= 2 and len(hits) >= len(text.split()) / 150
 
 
+MAX_MESSAGE = 400      # words: longer texts that describe an attack are articles
+
+
 def assess(text: str, result: dict, signals=()) -> str:
     """`result` is triage.triage()'s answer for the same text, `signals` is playbooks.text_signals()."""
     if (any(r["level"] != "CLEAN" or r["victim"] for r in result["rows"]) or result["cves"] or result["internal"]
             or result["decoded"]["behaviours"] or signals
             or any(f["type"] == "hash" for f in result["filtered"])
             or len({m.group(1).lower() for m in _FIELD.finditer(text)}) >= 2
-            or _LOG_LINE.search(text) or _PATH.search(text) or _security_words(text)):
+            or _LOG_LINE.search(text) or _PATH.search(text) or _security_words(text)
+            or len(text.split()) <= MAX_MESSAGE and described(reports(text))):     # a colleague's message in plain words
         return "alert"
     return "weak" if result["rows"] or result.get("known") or result["decoded"]["layers"] or result["filtered"] else "none"

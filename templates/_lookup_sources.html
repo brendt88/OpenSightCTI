@@ -7,7 +7,7 @@
     {% for title, tone, items in [
         ('Malicious', 'text-danger', ok | selectattr('verdict', 'equalto', 'MALICIOUS') | list),
         ('Suspicious', 'text-warn', ok | selectattr('verdict', 'equalto', 'SUSPICIOUS') | list),
-        ('Clean', 'text-ok', ok | selectattr('verdict', 'equalto', 'CLEAN') | list),
+        ('Nothing bad found', '', ok | selectattr('verdict', 'equalto', 'CLEAN') | list),
         ('Details only', '', ok | rejectattr('verdict', 'in', ['MALICIOUS', 'SUSPICIOUS', 'CLEAN']) | list),
         ('No record', '', asked | selectattr('state', 'equalto', 'no_data') | list),
         ('No answer', 'text-warn', asked | selectattr('state', 'in', ['limited', 'error', 'offline']) | list),

@@ -14,6 +14,7 @@ import time
 from urllib.parse import urljoin, urlparse
 
 import requests
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
 
 from . import config, connectivity
 from .config import (
@@ -108,7 +109,7 @@ def _retry_after_seconds(resp) -> float:
         return float(DEFAULT_429_COOLDOWN)
 
 
-def request(source: str, method: str, url: str, **kwargs) -> requests.Response:
+def request(source: str, method: str, url: str, public_only: bool = False, **kwargs) -> requests.Response:
     guard()
     limiter = limiter_for(source)
     limiter.acquire()
@@ -117,7 +118,7 @@ def request(source: str, method: str, url: str, **kwargs) -> requests.Response:
     headers.update(kwargs.pop("headers", None) or {})
     kwargs.setdefault("timeout", HTTP_TIMEOUT)
     try:
-        resp = requests.request(method, url, headers=headers, **kwargs)
+        resp = (_public_request if public_only else requests.request)(method, url, headers=headers, **kwargs)
     except requests.RequestException as exc:
         if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
             connectivity.note_failure(source)
@@ -161,11 +162,55 @@ def ensure_public_url(url: str):
     except (socket.gaierror, UnicodeError):
         raise UnsafeURL(f"cannot resolve host {parsed.hostname}") from None
     for info in infos:
-        ip = ipaddress.ip_address(info[4][0].split("%")[0])
-        if ip.version == 6 and ip in _NAT64:   # an IPv4 address in IPv6 clothing: judge the IPv4 one
-            ip = ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
-        if not ip.is_global or ip.is_multicast:
+        if not _is_public(info[4][0]):
             raise UnsafeURL(f"{parsed.hostname} resolves to a non-public address; refusing to fetch")
+
+
+def _is_public(address: str) -> bool:
+    ip = ipaddress.ip_address(address.split("%")[0])
+    if ip.version == 6 and ip in _NAT64:   # an IPv4 address in IPv6 clothing: judge the IPv4 one
+        ip = ipaddress.ip_address(int(ip) & 0xFFFFFFFF)
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip.is_global and not ip.is_multicast
+
+
+# ensure_public_url asks DNS, and connecting asks DNS a second time. A hostile DNS server can answer "public" first and
+# "192.168.1.1" the second time (DNS rebinding), so the address that was really connected to is checked as well, before
+# anything is sent.
+class _CheckPeer:
+    def _new_conn(self):
+        sock = super()._new_conn()
+        try:
+            address = sock.getpeername()[0]
+            if not _is_public(address):
+                raise UnsafeURL(f"{self.host} led to a non-public address; refusing to fetch")
+        except (OSError, UnsafeURL):
+            sock.close()
+            raise
+        return sock
+
+
+class _HTTPPool(HTTPConnectionPool):
+    ConnectionCls = type("CheckedHTTP", (_CheckPeer, HTTPConnectionPool.ConnectionCls), {})
+
+
+class _HTTPSPool(HTTPSConnectionPool):
+    ConnectionCls = type("CheckedHTTPS", (_CheckPeer, HTTPSConnectionPool.ConnectionCls), {})
+
+
+class _PublicOnly(requests.adapters.HTTPAdapter):
+    """Behind a company proxy the proxy makes the connection, so there only ensure_public_url can check."""
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, **kwargs)
+        self.poolmanager.pool_classes_by_scheme = {"http": _HTTPPool, "https": _HTTPSPool}
+
+
+def _public_request(method: str, url: str, **kwargs) -> requests.Response:
+    with requests.Session() as session:
+        for scheme in ("http://", "https://"):
+            session.mount(scheme, _PublicOnly())
+        return session.request(method, url, **kwargs)
 
 
 def get_public(source: str, url: str, *, max_bytes: int = 5_000_000, timeout: float = 20,
@@ -180,7 +225,7 @@ def get_public(source: str, url: str, *, max_bytes: int = 5_000_000, timeout: fl
             if "cannot resolve" in str(exc):
                 connectivity.note_failure(source)
             raise
-        resp = request(source, "GET", url, headers=headers, timeout=timeout, stream=True, allow_redirects=False)
+        resp = request(source, "GET", url, public_only=True, headers=headers, timeout=timeout, stream=True, allow_redirects=False)
         location = resp.headers.get("Location")
         if resp.status_code in (301, 302, 303, 307, 308) and location:
             resp.close()

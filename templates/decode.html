@@ -6,11 +6,11 @@
     <section class="query-panel" aria-label="Paste encoded content">
         <form method="POST" action="/soc/decode" id="decode-form">
             {% if d %}{% set lines = text.strip().splitlines() | length %}<details class="pasted"{% if not (d.layers or d.behaviours) %} open{% endif %}><summary>Pasted text <span>{{ lines }} line{{ '' if lines == 1 else 's' }}. Open to edit it and decode again</span></summary>{% endif %}
+            {% if not d %}<div class="input-tools"><button type="button" class="btn-secondary" onclick="loadExample()">Use an example</button></div>{% endif %}
             <textarea name="text" id="decode-text" class="extract-textarea" style="min-height: 150px;" spellcheck="false" required
                       placeholder="Paste a command line, script or alert with encoded content: PowerShell -Enc, Base64, hex, %-encoding, 'ht'+'tp' concatenation…">{{ text }}</textarea>
             <div class="form-row" style="margin-top: 10px; align-items: center;">
                 <button type="submit" class="btn-primary">Decode</button>
-                {% if not d %}<button type="button" class="btn-secondary" onclick="loadExample()">Use an example</button>{% endif %}
             </div>
             {% if d %}</details>{% endif %}
         </form>

@@ -6,7 +6,7 @@ import time
 import sqlite3
 from datetime import datetime, timezone
 
-from .config import DB_PATH, CACHE_TTL_SECONDS
+from .config import DB_PATH, CACHE_TTL_SECONDS, PARTIAL_TTL_SECONDS
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS ioc_cache (
@@ -359,6 +359,8 @@ FLAGGED_VERDICTS = ("MALICIOUS", "SUSPICIOUS")
 def connect():
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.execute("PRAGMA foreign_keys = ON")
+    from .publishers import publisher
+    conn.create_function("publisher", 1, publisher, deterministic=True)     # COUNT(DISTINCT publisher(s.source))
     return conn
 
 
@@ -516,6 +518,7 @@ def observable_count() -> int:
 # --- SIGHTINGS STORE: READ PATH ---
 def get_intel_profile(ioc_type: str, value: str):
     """Everything the platform knows about one observable: sightings + 1-hop related infrastructure."""
+    from .publishers import KIND_SQL, distinct
     with connect() as conn:
         conn.row_factory = sqlite3.Row
         obs = conn.execute(
@@ -525,9 +528,9 @@ def get_intel_profile(ioc_type: str, value: str):
             return None
 
         sightings = [dict(r) for r in conn.execute(
-            """SELECT source, source_ref, kind, verdict, context, observed_at, recorded_at
-               FROM sightings WHERE observable_id = ?
-               ORDER BY CASE kind WHEN 'assessment' THEN 0 ELSE 1 END,
+            f"""SELECT source, source_ref, {KIND_SQL} AS kind, verdict, context, observed_at, recorded_at
+               FROM sightings s WHERE observable_id = ?
+               ORDER BY CASE s.kind WHEN 'assessment' THEN 0 ELSE 1 END,
                         COALESCE(observed_at, '') DESC, recorded_at DESC""",
             (obs["id"],),
         )]
@@ -554,8 +557,8 @@ def get_intel_profile(ioc_type: str, value: str):
             "first_seen": _fmt_ts(obs["first_seen"]),
             "last_seen": _fmt_ts(obs["last_seen"]),
             "sightings": sightings,
-            "sources": sorted({s["source"] for s in sightings}),
-            "flagged_sources": sorted({s["source"] for s in sightings if s["verdict"] in FLAGGED_VERDICTS}),
+            "sources": distinct({s["source"] for s in sightings}),
+            "flagged_sources": distinct({s["source"] for s in sightings if s["verdict"] in FLAGGED_VERDICTS}),
             "report_count": sum(1 for s in sightings if s["kind"] in ("report", "mention")),
             "related": related,
         }
@@ -564,6 +567,7 @@ def get_intel_profile(ioc_type: str, value: str):
 def bulk_observable_status(pairs):
     """For many (type, value) pairs: what the platform already knows, without any API calls.
     Returns {(type, value): {"sightings", "flagged", "sources"}} for known observables only."""
+    from .publishers import distinct
     wanted = {(t, v) for t, v in pairs}
     if not wanted:
         return {}
@@ -581,14 +585,15 @@ def bulk_observable_status(pairs):
             for otype, value, source, verdict in rows:
                 if (otype, value) not in wanted:
                     continue
-                entry = out.setdefault((otype, value), {"sightings": 0, "flagged": 0, "sources": set()})
+                entry = out.setdefault((otype, value), {"sightings": 0, "flagged": set(), "sources": set()})
                 if source:
                     entry["sightings"] += 1
                     entry["sources"].add(source)
                     if verdict in FLAGGED_VERDICTS:
-                        entry["flagged"] += 1
+                        entry["flagged"].add(source)
     for entry in out.values():
-        entry["sources"] = sorted(entry["sources"])
+        entry["sources"] = distinct(entry["sources"])
+        entry["flagged"] = len(distinct(entry["flagged"]))
     return out
 
 
@@ -605,9 +610,9 @@ def get_cached_report(ioc_key: str):
         ).fetchone()
         if row:
             report_json, cached_at = row
-            stale = (now - cached_at) >= CACHE_TTL_SECONDS
+            report = json.loads(report_json)
+            stale = (now - cached_at) >= (PARTIAL_TTL_SECONDS if report.get("partial") else CACHE_TTL_SECONDS)
             if not stale or is_offline():
-                report = json.loads(report_json)
                 report["from_cache"] = True
                 report["stale"] = stale
                 report["cached_time"] = datetime.fromtimestamp(cached_at, tz=timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
@@ -660,7 +665,7 @@ def save_cached_report(ioc_key: str, report: dict, log_vt_usage: bool = True):
 
         conn.execute(
             "INSERT OR REPLACE INTO ioc_cache (ioc_key, report_json, cached_at) VALUES (?, ?, ?)",
-            (ioc_key, json.dumps(report), stored_at)
+            (ioc_key, json.dumps({k: v for k, v in report.items() if k != "left_out"}), stored_at)
         )
         if log_vt_usage:
             conn.execute(

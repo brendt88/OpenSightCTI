@@ -11,18 +11,19 @@ import time
 
 from . import net
 from .db import connect, get_intel_profile
+from .extract import CVE_RE, cve_id
 from .exploits import exploits_for, SOURCES as EXPLOIT_SOURCES
+from .publishers import KIND_SQL
 from .vulns import refresh_kev_if_stale, _kev_lookup, get_epss
 
-CVE_ID_RE = re.compile(r"^\s*(CVE-[0-9]{4}-[0-9]{4,7})\s*$", re.I)
 NVD_URL = "https://services.nvd.nist.gov/rest/json/cves/2.0"
 NVD_TTL_SECONDS = 7 * 86400
 NVD_RETRY_SECONDS = 3600
 
 
 def parse_cve_id(text: str):
-    m = CVE_ID_RE.match(text or "")
-    return m.group(1).upper() if m else None
+    m = CVE_RE.fullmatch((text or "").strip())
+    return cve_id(m) if m else None
 
 
 def _nvd_fetch(cve: str) -> dict:
@@ -104,7 +105,7 @@ def collected_mentions(cve: str, limit: int = 50):
     """Collected documents (articles, IOC-repo files) that mention the CVE, newest first."""
     with connect() as conn:
         rows = conn.execute(
-            """SELECT DISTINCT d.id, d.source, d.title, d.url, d.published_at, d.fetched_at, s.kind
+            f"""SELECT DISTINCT d.id, d.source, d.title, d.url, d.published_at, d.fetched_at, {KIND_SQL}
                FROM observables o JOIN sightings s ON s.observable_id = o.id
                JOIN documents d ON d.source = s.source AND (d.url = s.source_ref OR d.external_id = s.source_ref)
                WHERE o.type = 'cve' AND o.value = ?

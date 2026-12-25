@@ -1,0 +1,95 @@
+{
+  "id": "data_theft",
+  "title": "Data theft / exfiltration",
+  "summary": "A lot of data, or sensitive data, is leaving the company. Stop the transfer, then find out what was taken and by whom.",
+  "triggers": [
+    {
+      "if": "signal:exfil",
+      "score": 7
+    }
+  ],
+  "phases": [
+    {
+      "name": "Contain",
+      "steps": [
+        {
+          "id": "stop",
+          "text": "Stop the transfer: block the destination on the proxy or firewall, and isolate {host} if it is still running.",
+          "critical": true
+        },
+        {
+          "id": "suspend",
+          "text": "Suspend {user}'s access to the affected data. If this may be an insider, speak to HR and legal first, and do not warn the user."
+        },
+        {
+          "id": "block",
+          "text": "Block {bad_ips} on the firewall.",
+          "when": "bad_ip"
+        }
+      ]
+    },
+    {
+      "name": "Investigate",
+      "steps": [
+        {
+          "id": "what",
+          "text": "Find out what left: file names, amount, destination and time, from proxy, DLP and cloud storage logs."
+        },
+        {
+          "id": "normal",
+          "text": "Compare with what {user} and {host} normally send. Backups, updates and video calls also move a lot of data."
+        },
+        {
+          "id": "decision",
+          "text": "Is it an approved transfer, for example a backup or a project share? If yes: close as benign true positive and record who confirmed it. If no: treat it as theft and continue.",
+          "decision": true
+        },
+        {
+          "id": "who",
+          "text": "Find out whether the person or an attacker did it: check {user}'s sign-ins and what ran on {host} before the transfer.",
+          "query": "kql"
+        },
+        {
+          "id": "others",
+          "text": "Search for other computers sending data to the same destination.",
+          "query": "kql"
+        }
+      ]
+    },
+    {
+      "name": "Eradicate",
+      "steps": [
+        {
+          "id": "access",
+          "text": "Remove the tool or access that was used: sync programs, sharing links, app permissions, API keys."
+        },
+        {
+          "id": "reset",
+          "text": "Reset {user}'s password and end all sessions if the account may be stolen.",
+          "when": "has_user"
+        },
+        {
+          "id": "delete",
+          "text": "If the data is on a public service, ask the service to take it down, and keep proof."
+        }
+      ]
+    },
+    {
+      "name": "Recover & close",
+      "steps": [
+        {
+          "id": "legal",
+          "text": "Tell legal and the data owner what was taken. Personal data can mean a report within 72 hours."
+        },
+        {
+          "id": "rule",
+          "text": "Add a block or an alert for this destination type and amount."
+        },
+        {
+          "id": "close",
+          "text": "Set the analyst verdict and attach the ticket export to the case."
+        }
+      ]
+    }
+  ]
+}

@@ -20,6 +20,9 @@
             </select>
         </label>
         {% set default_sev = {'MALICIOUS': 'High', 'SUSPICIOUS': 'Medium', 'UNKNOWN': 'Low', 'CLEAN': 'Informational'}[lvl] %}
+        {# Never below what the alert says about itself, or below High when a CVE in it is being exploited #}
+        {% if t is defined and t and t.severity %}{% set order = ['Informational', 'Low', 'Medium', 'High', 'Critical'] %}{% if order.index(t.severity) > order.index(default_sev) %}{% set default_sev = t.severity %}{% endif %}{% endif %}
+        {% if t is defined and t and t.cves and t.cves | selectattr('kev') | list and default_sev in ('Informational', 'Low', 'Medium') %}{% set default_sev = 'High' %}{% endif %}
         <label class="export-field">Severity
             <select id="exp-severity">
                 {% for s in ['Critical', 'High', 'Medium', 'Low', 'Informational'] %}<option{% if s == default_sev %} selected{% endif %}>{{ s }}</option>{% endfor %}
@@ -32,11 +35,11 @@
         <label class="export-check check-label" title="Also put the indicators nobody has a verdict on into the ticket and the searches"><input type="checkbox" id="exp-unknown">Include unknown indicators</label>
         {% if export_ctx.asset is defined %}
         <div class="export-asset">
-            <div class="export-asset-head">Affected host and user <span class="query-hint" style="margin: 0;">Filled in from the alert where found. Edit or clear them. They add searches for what this host and user did, and never leave this computer.</span></div>
-            <label class="export-field">Host<input type="text" id="exp-host" value="{{ export_ctx.asset.host }}" placeholder="e.g. WKS-FIN-017" maxlength="120"></label>
-            <label class="export-field">User<input type="text" id="exp-user" value="{{ export_ctx.asset.user }}" placeholder="e.g. CORP\j.tan" maxlength="120"></label>
-            <label class="export-field">Internal IP<input type="text" id="exp-ip" value="{{ export_ctx.asset.ip }}" placeholder="e.g. 10.20.4.17" maxlength="45"></label>
-            <label class="export-field">Alert time (UTC)<input type="text" id="exp-time" value="{{ export_ctx.asset.time }}" placeholder="2026-12-19T09:02:11Z" maxlength="40"></label>
+            <div class="export-asset-head">{% if export_ctx.kind == 'incident' %}Affected computers and accounts{% else %}Affected host and user{% endif %} <span class="query-hint" style="margin: 0;">{% if export_ctx.kind == 'incident' %}Filled in from the alerts, separated by commas. Edit or clear them. They add searches for what these computers and accounts did, and never leave this computer.{% else %}Filled in from the alert where found. Edit or clear them. They add searches for what this host and user did, and never leave this computer.{% endif %}</span></div>
+            <label class="export-field">Host<input type="text" id="exp-host" value="{{ export_ctx.asset.host }}" placeholder="e.g. WKS-FIN-017" maxlength="6000"></label>
+            <label class="export-field">User<input type="text" id="exp-user" value="{{ export_ctx.asset.user }}" placeholder="e.g. CORP\j.tan" maxlength="6000"></label>
+            <label class="export-field">Internal IP<input type="text" id="exp-ip" value="{{ export_ctx.asset.ip }}" placeholder="e.g. 10.20.4.17" maxlength="3000"></label>
+            <label class="export-field">Alert time (UTC)<input type="text" id="exp-time" value="{{ export_ctx.asset.time }}" placeholder="2026-12-19T09:02:11Z" maxlength="60"></label>
         </div>
         {% endif %}
         <label class="export-field export-wide">Analyst notes

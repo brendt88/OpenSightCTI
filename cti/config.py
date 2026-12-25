@@ -27,6 +27,7 @@ GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN")              # optional: raises Gi
 # Absolute path so background collectors / CLI scripts hit the same DB as the web app
 DB_PATH = os.path.join(BASE_DIR, "cti_cache.db")
 CACHE_TTL_SECONDS = 86400  # 24 hours
+PARTIAL_TTL_SECONDS = 300  # a lookup that VirusTotal or most other sources did not answer: worth asking again soon
 DAILY_QUOTA_LIMIT = 500
 VT_LIMIT = "4 per minute; 500 per day"
 

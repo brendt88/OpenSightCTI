@@ -3,7 +3,7 @@
     data-copy="{{ r.type_label }} | {{ r.defanged }} | {{ r.about }}">
     <td><span class="sync-value-mono file-name">{{ r.defanged }}</span>{% if r.count > 1 %} <span class="text-muted" title="Times it appears in the pasted text">×{{ r.count }}</span>{% endif %}
         {% if r.roles %}<div class="text-muted">{{ r.roles | join(', ') }}</div>{% endif %}</td>
-    <td>{% if r.enriched %}<div>Looked up: {{ 'looks clean' if r.level == 'CLEAN' else 'nothing known about it' }}{% if r.score is not none %} ({{ r.score }}/100){% endif %}</div>{% endif %}
+    <td>{% if r.enriched %}<div>Looked up: {{ 'nothing bad found' if r.level == 'CLEAN' else 'no source reports anything bad' }}{% if r.score is not none %} ({{ r.score }}/100){% endif %}</div>{% endif %}
         <div class="{{ 'text-muted' if r.enriched }}">{{ r.about }}</div></td>
     <td>
         <div class="row-actions">

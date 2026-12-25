@@ -4,6 +4,7 @@ flask-limiter>=4.1
 requests>=2.33
 urllib3>=2.8
 certifi>=2026.10.18
+idna>=3.10
 lxml>=6.0
 python-dotenv>=1.2
 google-genai>=1.0      # optional: only needed for AI report drafts

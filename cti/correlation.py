@@ -7,9 +7,17 @@ def correlate_intelligence(vt: dict, otx: dict, shodan: dict) -> dict:
         otx_ok = otx.get("available")
         otx_flagged = otx_ok and otx.get("verdict") in ("MALICIOUS", "SUSPICIOUS")
         if otx_ok:
-            detail = f"AlienVault OTX verdict: {otx.get('verdict')} ({otx.get('pulse_count', 0)} pulse(s))."
+            n = otx.get("pulse_count", 0)
+            detail = "AlienVault OTX lists it as known benign." if otx.get("whitelisted") else \
+                f"AlienVault OTX has {n} threat pulse(s) that mention it." if n else "AlienVault OTX has nothing on it either."
         else:
             detail = "AlienVault OTX is also unavailable."
+        if vt.get("not_found") or "not found in" in str(vt.get("error")):
+            return {
+                "status": "VirusTotal has never seen it", "badge_class": "SUSPICIOUS" if otx_flagged else "UNKNOWN",
+                "summary": f"{detail} New addresses and files look like this, harmless or not.",
+                "shared_tags": [], "geo_match": None,
+            }
         return {
             "status": "No answer from VirusTotal",
             "badge_class": "SUSPICIOUS" if otx_flagged else "UNKNOWN",
@@ -39,7 +47,7 @@ def correlate_intelligence(vt: dict, otx: dict, shodan: dict) -> dict:
         )
     elif not vt_flagged and not otx_flagged:
         status = "Neither flags it"
-        badge_class = "CLEAN"
+        badge_class = "CLEAN" if otx.get("whitelisted") else "UNKNOWN"
         if otx.get("whitelisted") and otx["pulse_count"] > 0:
             summary = (
                 f"No VirusTotal engine flags it, and AlienVault OTX lists it as known benign "

@@ -114,7 +114,9 @@ function refreshSummary() {
         // A page-level finding (attacker behaviour, email red flags) keeps the alert SUSPICIOUS without a bad indicator
         level = 'SUSPICIOUS'; text = document.querySelector('.triage-headline').dataset.behaviour;
     } else if (rows.length && counts.CLEAN === rows.length) {
-        level = 'CLEAN'; text = 'Every indicator was fully looked up and looks clean';
+        level = 'CLEAN'; text = 'Every indicator is a known-good service or well-known site. Still check what the alert says happened';
+    } else if (rows.length && rows.every((tr) => tr.dataset.enriched === '1' || tr.classList.contains('triage-CLEAN'))) {
+        text = 'No source reports anything bad about these indicators. That is not proof they are safe: check what the alert says happened';
     }
     const head = document.querySelector('.triage-headline');
     // Some pages have a verdict of their own (e.g. email red flags): lookups can raise it, never lower it

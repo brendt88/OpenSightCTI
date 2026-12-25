@@ -4,6 +4,10 @@
   "summary": "A malicious or suspicious email reached users. Remove every copy, block the sender and links, and find anyone who clicked.",
   "triggers": [
     {
+      "if": "signal:phish",
+      "score": 5
+    },
+    {
       "if": "email_bad",
       "score": 5
     },

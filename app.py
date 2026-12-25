@@ -21,7 +21,7 @@ from cti.extract import extract_iocs
 from cti.feeds import match_many, describe as describe_feed_match, feed_counts, local_coverage
 from cti.indicators import classify_and_validate_ioc
 from cti.enrichment import fetch_report, saved_report, backfill_intel_from_cache
-from cti import pagereport, rdap
+from cti import alertfile, alertread, incident, pagereport, rdap
 from cti.ai_report import CTI_REPORT_TEMPLATES, generate_gemini_cti_report
 from cti.scoring import compute_risk_score
 from cti import connectivity, scheduler, rss, library, github, telegram, bluesky, triage, decoder, emailcheck, webguard, dashboard, relevance
@@ -151,7 +151,8 @@ def render_dashboard(active_page, status=200, **kw):
     ctx.update(kw)
     if request.method == "POST":   # refreshing then shows the saved result: no form question, no new lookup or Gemini call
         value = ctx["submitted_value"] if len(ctx["submitted_value"] or "") <= 2000 else ""
-        args = {"ioc": value, **({"report_mode": ctx["selected_mode"]} if active_page == "report" else {})} if value else {}
+        args = {"ioc": value, **({"report_mode": ctx["selected_mode"]} if active_page == "report" else {}),
+                **({"exact": 1} if ctx.get("exact") else {})} if value else {}
         ctx["refresh_url"] = url_for("report_page" if active_page == "report" else "index", **args)
     if ctx["report"]:
         _annotate_exploits(ctx["report"])
@@ -206,6 +207,7 @@ def index():
         submitted = request.form.get("ioc_input", "")
     else:
         submitted = request.args.get("ioc", "")
+    exact = request.values.get("exact") == "1"      # the analyst chose to look up a link with its personal parts
 
     if submitted and parse_cve_id(submitted):
         if request.method == "POST":   # typed by the analyst, not a link or preview
@@ -217,13 +219,15 @@ def index():
             error = val_error
         else:
             if request.method == "POST":
-                report, error, g.made_live_vt_call = fetch_report(ioc_type, clean_ioc)
+                report, error, g.made_live_vt_call = fetch_report(ioc_type, clean_ioc, exact)
             else:  # GET: show cached data only, never spend quota
-                report = saved_report(ioc_type, clean_ioc)
+                report = saved_report(ioc_type, clean_ioc, exact)
             if report:
-                intel = get_intel_profile(ioc_type, clean_ioc)
+                intel = get_intel_profile(ioc_type, report["ioc_value"])
 
-    return render_dashboard("lookup", report=report, error=error, intel=intel, submitted_value=submitted)
+    left_out = bool(report and report.get("left_out"))
+    return render_dashboard("lookup", report=report, error=error, intel=intel, exact=exact, full_link=submitted if left_out else "",
+                            submitted_value=report["ioc_value"] if left_out else submitted)
 
 
 @app.route("/report", methods=["GET", "POST"])
@@ -252,7 +256,6 @@ def report_page():
         elif val_error:
             error = val_error
         else:
-            cache_key = f"{ioc_type}:{clean_ioc}"
             if request.method == "POST":
                 report, error, g.made_live_vt_call = fetch_report(ioc_type, clean_ioc)
             else:
@@ -261,6 +264,9 @@ def report_page():
                     error = "No saved lookup for this yet. Press Generate Draft to look it up and write the report."
 
             if report:
+                clean_ioc = report["ioc_value"]     # a link without its personal parts
+                if report.get("left_out"):
+                    submitted = clean_ioc
                 intel = get_intel_profile(ioc_type, clean_ioc)
                 briefs = report.setdefault("ai_briefs", {})
                 again = request.method == "POST" and request.form.get("redraft") == "1"
@@ -274,7 +280,7 @@ def report_page():
                     print(f"[timing] Gemini total ({ai_result.get('model', 'failed')}): {time.perf_counter() - t1:.1f}s")
                     if ai_result.get("ok"):
                         briefs[selected_mode] = ai_result
-                        save_cached_report(cache_key, report, log_vt_usage=False)
+                        save_cached_report(f"{ioc_type}:{clean_ioc}", report, log_vt_usage=False)
                     elif selected_mode in briefs:   # a failed second try keeps the draft you had
                         ai_result = {**briefs[selected_mode], "from_ai_cache": True, "again_error": ai_result.get("error")}
 
@@ -287,7 +293,7 @@ def _page_input() -> dict:
     """What was submitted, or (after a refresh) what was submitted before. Kept in memory only: see cti/keep.py.
     Always has form, filename, raw (an uploaded file) and page_args for the template."""
     if request.method == "POST":
-        upload = request.files.get("eml")
+        upload = request.files.get("eml") or request.files.get("file")
         name = upload.filename if upload and upload.filename else None
         entry = {"form": request.form.to_dict(), "filename": name,
                  "raw": upload.read(emailcheck.MAX_BYTES + 1) if name else None}
@@ -466,16 +472,98 @@ def triage_page():
     export_ctx = {"kind": "triage", "title": _alert_title(text) or first_line[:100], "asset": soc_export.alert_asset(text),
                   "signals": soc_playbooks.text_signals(text),
                   "org_domains": [d.strip() for d in re.split(r"[\s,;]+", ignore or "") if d.strip()]}
+    if result and result["cves"]:
+        export_ctx["signals"].append("cve")
     if "email" in export_ctx["signals"]:
         export_ctx["email"] = _pasted_email(text)
     files = files_in(text, result["decoded"]["decoded_text"] if result["decoded"]["layers"] else "") if result else []
     export_ctx["files"] = to_hunt(files)
     # Nothing to respond to: no playbook or ticket, unless the analyst says it is an alert after all
     kind = relevance.assess(text, result, export_ctx["signals"]) if result and not given["form"].get("force") else "alert"
-    resp = make_response(render_template("triage.html", active_page="triage", text=text, ignore_domains=ignore,
+    if result and kind == "alert":
+        alertread.apply(result, text)
+        export_ctx["signals"] = sorted({*export_ctx["signals"], *(r["kind"] for r in result["reports"])})
+        export_ctx["reported"] = alertread.lines(result["reports"])
+    several = 0
+    if result and kind == "alert":
+        pasted = alertfile.read(text)
+        several = pasted["total"]
+        export_ctx["asset"] = alertfile.fill_asset(export_ctx["asset"], pasted["alerts"])
+    resp = make_response(render_template("triage.html", active_page="triage", text=text, ignore_domains=ignore, several=several,
                                          t=result, files=files, export_ctx=export_ctx, kind=kind, words=len(text.split()), lvl=result["headline"][0] if result else "UNKNOWN", **given["page_args"]))
     resp.set_cookie("cti_mode", "soc", **MODE_COOKIE)
     return resp
+
+
+def _incident_skips(form) -> set:
+    """(kind, value) pairs the analyst told Incident View not to join alerts by."""
+    try:
+        return {(str(k), str(v)) for k, v in json.loads(form.get("skip") or "[]")}
+    except (ValueError, TypeError):
+        return set()
+
+
+@app.route("/soc/incident", methods=["GET", "POST"])
+def incident_page():
+    """Many alerts at once (JSON, CSV or pasted): which ones belong together, why, and one playbook for each incident.
+    The alerts are never written to disk."""
+    given = _page_input()
+    ignore_text = given["form"].get("ignore_domains", "")
+    ignore = [d for d in re.split(r"[,;\s]+", ignore_text) if d]
+    raw, text = given["raw"], given["form"].get("text", "")
+    problem, args = "", dict(given["page_args"])
+    got = {"alerts": []}
+    if raw is not None and len(raw) > emailcheck.MAX_BYTES:
+        problem = "The file is larger than 10 MB. Export fewer alerts or a shorter period."
+    elif raw is not None and raw[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0", b"%PDF"):
+        problem = "This is an Excel, ZIP or PDF file. Export the alerts as JSON or CSV instead."
+    elif raw is not None:
+        text = alertfile.decode_bytes(raw)
+    ctx = {"text": given["form"].get("text", ""), "filename": given["filename"], "ignore_domains": ignore_text, "problem": problem, "max_alerts": alertfile.MAX_ALERTS}
+    code = args.get("kept_code", "")
+    if not problem and text.strip():
+        def load():
+            got = alertfile.read(text)
+            incident.prepare(got["alerts"], ignore)
+            return got
+        got = incident.remembered(code, load)
+    if got.get("no_names"):
+        problem = "This looks like a CSV without its first line. Add the line with the column names (time, rule, severity, host, user...) and try again."
+        ctx["problem"] = problem
+    if not problem and text.strip() and got["alerts"]:
+        found = incident.group(got["alerts"], ignore, _incident_skips(given["form"]))
+        wanted = request.args.get("i", "")
+        g = next((x for x in found["all"] if x["id"] == wanted), found["all"][0])
+        shown = incident.view(g, ignore)
+        t = shown["t"]
+        if got["total"] == 1 and got["kind"] == "text" and relevance.assess(shown["text"], t, soc_playbooks.text_signals(shown["text"])) == "none":
+            ctx["not_alerts"] = True
+        else:
+            files = files_in(shown["text"], t["decoded"]["decoded_text"] if t["decoded"]["layers"] else "")
+            signals = {*soc_playbooks.text_signals(shown["text"]), *(r["kind"] for r in t["reports"])} | ({"cve"} if t["cves"] else set())
+            export_ctx = {"kind": "incident", "title": incident.title(g), "asset": incident.asset(g), "signals": sorted(signals), "files": to_hunt(files),
+                          "timeline": incident.ticket_timeline(g), "reported": alertread.lines(t["reports"]),
+                          "org_domains": ignore, "alert_text": shown["text"][:20_000],
+                          "names": {k: [n["name"] for n in g[k]][:500] for k in ("hosts", "users", "ips")}}
+            ctx.update(read=got, found=found, inc=g, timeline=shown["timeline"], timeline_total=shown["timeline_total"], t=t, files=files, export_ctx=export_ctx,
+                       lvl=t["headline"][0], code=code, skipped=sorted(_incident_skips(given["form"])), same=incident.SAME)
+            entry = keep.get(request.endpoint, code)
+            state = entry["parts"].get(g["id"]) if entry else None
+            args.update(kept_code=f"{code}.{g['id']}", kept_state=json.loads(state) if state else None)
+    resp = make_response(render_template("incident.html", active_page="incident", **ctx, **args))
+    resp.set_cookie("cti_mode", "soc", **MODE_COOKIE)
+    return resp
+
+
+@app.route("/soc/incident/<code>/join", methods=["POST"])
+def incident_join(code):
+    """Stop (or start again) joining alerts by one computer, account, address or file."""
+    entry = keep.get("incident_page", code)
+    if entry:
+        skip, key = _incident_skips(entry["form"]), (request.form.get("kind", "")[:20], request.form.get("value", "")[:2000])
+        skip = skip - {key} if request.form.get("use") else skip | {key}
+        keep.change("incident_page", code, skip=json.dumps(sorted(skip)[:200]))
+    return redirect(url_for("incident_page", r=code, i=request.form.get("i", "")[:20]))
 
 
 @app.route("/soc/decode", methods=["GET", "POST"])
@@ -630,7 +718,7 @@ def email_page():
     return resp
 
 
-SAMPLES = {"alert": ("triage", "6_encoded_powershell.txt"), "email": ("email", "1_microsoft_phish.eml")}
+SAMPLES = {"incident": ("incident", "1_siem_export.json"), "alert": ("triage", "6_encoded_powershell.txt"), "email": ("email", "1_microsoft_phish.eml")}
 
 
 @app.route("/sample/<name>")

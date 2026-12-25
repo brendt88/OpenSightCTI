@@ -107,7 +107,7 @@ function suggestBody(send) {
     const ctx = collectExport();
     const { page, ...priv } = aiPrivacy();
     return { ...ctx, ...priv, playbook: playbookState(), send,
-             alert_text: ctx.kind === 'email' ? '' : (alert ? alert.value : '') };
+             alert_text: ctx.kind === 'email' ? '' : ctx.kind === 'incident' ? ctx.alert_text : (alert ? alert.value : '') };
 }
 
 async function previewSuggest() {
@@ -122,7 +122,7 @@ async function previewSuggest() {
         document.getElementById('pb-ai-removed').textContent = 'Removed or masked: '
             + (r.removed.length ? r.removed.join('; ') : 'nothing needed masking') + '.';
         document.getElementById('pb-ai-preview').hidden = false;
-        status.textContent = 'Check the preview, then Send.';
+        status.textContent = (r.caution ? r.caution + ' ' : '') + 'Check the preview, then Send.';
     } catch (e) {
         status.textContent = 'Could not prepare the request: ' + e.message;
     }

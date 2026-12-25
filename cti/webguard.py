@@ -127,4 +127,7 @@ def clean_context(ctx: dict) -> dict:
     ctx["email"] = (email[0] or None) if email else None
     if not isinstance(ctx.get("asset"), dict):
         ctx["asset"] = None
+    ctx["timeline"], ctx["reported"] = _texts(ctx.get("timeline"), 50, 500), _texts(ctx.get("reported"), 30, 200)
+    names = ctx.get("names") if isinstance(ctx.get("names"), dict) else {}
+    ctx["names"] = {k: _texts(names.get(k), 500, 120) for k in ("hosts", "users", "ips")}
     return ctx

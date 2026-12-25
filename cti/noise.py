@@ -306,6 +306,13 @@ def refresh_popular():
     return len(rows)
 
 
+def is_ip(value: str) -> bool:
+    try:
+        return bool(ipaddress.ip_address(value))
+    except ValueError:
+        return False
+
+
 def platform_of(domain: str):
     d = domain.lower().rstrip(".")
     for suffix, name in PLATFORMS.items():

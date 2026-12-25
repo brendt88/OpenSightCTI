@@ -1,0 +1,108 @@
+{
+  "id": "ransomware",
+  "title": "Ransomware",
+  "summary": "Files are being encrypted, or backups deleted to prepare for it. Minutes matter: stop the spread first, investigate second.",
+  "triggers": [
+    {
+      "if": "signal:ransomware",
+      "score": 9
+    },
+    {
+      "if": "behaviour:T1490",
+      "score": 7
+    }
+  ],
+  "phases": [
+    {
+      "name": "Contain",
+      "steps": [
+        {
+          "id": "isolate",
+          "text": "Isolate {host} from the network now. Do not switch it off: memory can hold the encryption key and evidence.",
+          "critical": true
+        },
+        {
+          "id": "call",
+          "text": "Start a major-incident call and tell management. Ransomware is rarely on one computer only.",
+          "critical": true
+        },
+        {
+          "id": "disable",
+          "text": "Disable {user} and end all of its sessions.",
+          "when": "has_user",
+          "critical": true
+        },
+        {
+          "id": "shares",
+          "text": "Disconnect file shares {host} can reach, and protect the backups: take them offline or make them read-only."
+        },
+        {
+          "id": "block",
+          "text": "Block {bad_ips} on the firewall.",
+          "when": "bad_ip"
+        }
+      ]
+    },
+    {
+      "name": "Investigate",
+      "steps": [
+        {
+          "id": "spread",
+          "text": "Search all devices for the same file ending, ransom note or program, and for mass file changes.",
+          "query": "kql"
+        },
+        {
+          "id": "first",
+          "text": "Find the first computer that was hit, and how the attacker got in: remote access, phishing, an unpatched server."
+        },
+        {
+          "id": "spread_decision",
+          "text": "Are other computers encrypting files or showing the same program? If yes: isolate them all, and consider disconnecting the site. If no: keep watching for 24 hours.",
+          "decision": true
+        },
+        {
+          "id": "exfil",
+          "text": "Check for large uploads in the days before: most ransomware groups steal data first."
+        },
+        {
+          "id": "family",
+          "text": "Keep a copy of the ransom note and one encrypted file. Look up the family: some have free decryptors (nomoreransom.org)."
+        }
+      ]
+    },
+    {
+      "name": "Eradicate",
+      "steps": [
+        {
+          "id": "reimage",
+          "text": "Rebuild the affected computers from a clean image. Do not try to clean them."
+        },
+        {
+          "id": "reset",
+          "text": "Reset passwords of all accounts used on them, administrators first."
+        },
+        {
+          "id": "entry",
+          "text": "Close the way in before anything is restored."
+        }
+      ]
+    },
+    {
+      "name": "Recover & close",
+      "steps": [
+        {
+          "id": "backup",
+          "text": "Check that the backups are clean and complete, then restore the most important systems first."
+        },
+        {
+          "id": "legal",
+          "text": "Ask legal about reporting duties. If personal data was taken, deadlines can be as short as 72 hours."
+        },
+        {
+          "id": "close",
+          "text": "Set the analyst verdict and attach the ticket export to the case."
+        }
+      ]
+    }
+  ]
+}

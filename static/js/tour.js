@@ -17,7 +17,7 @@
         { at: '#conn', title: 'Online or offline', text: 'Click here to choose. Offline, the app sends nothing to the internet and uses the data saved on this computer.' },
         { at: '#tour-btn', title: 'Help is always here', text: 'Press ? on any page to replay its tour.' },
         { title: 'What would you like to do first?', text: 'Pick a starting point, or stay on this page.',
-          links: [['Check an alert', '/soc/triage'], ['Check a suspicious email', '/soc/email'], ['Look up an address or file', '/']] },
+          links: [['Check an alert', '/soc/triage'], ['Check many alerts', '/soc/incident'], ['Check a suspicious email', '/soc/email'], ['Look up an address or file', '/']] },
     ];
 
     // Shown the first time someone is offline, and from "How offline mode works" in the Online/Offline panel.
@@ -75,6 +75,19 @@
             { at: '[name="ignore_domains"]', title: 'Your own domains (optional)', text: 'Add your company\'s domains so they are not treated as suspicious. They also help spot look-alike domains.' },
             { at: '.query-panel .btn-primary', title: 'Then press Triage', text: 'You get a verdict in a moment. The tour continues on the results.' },
         ] },
+        { id: 'incident-results', page: 'incident', when: '#incident', steps: [
+            { at: '#incidents .section-heading', title: 'Which alerts belong together', text: 'Each row is one incident, most serious first. Click one to open it. Alerts that fit nowhere are listed below as single alerts.' },
+            { at: '#incident', title: 'The incident you opened', text: 'The verdict for all its alerts together, and why.' },
+            { at: '#timeline .section-heading', title: 'What happened, in order', text: 'Every alert in this incident by time, with the computer and account involved.' },
+            { at: '#why-joined .section-heading', title: 'Why they were joined', text: 'What these alerts have in common. If a reason is wrong, press Do not join by this and the incidents are worked out again.' },
+            { at: '#playbook-panel .section-heading', title: 'One playbook for all of it', text: 'The checklist covers every computer and account in this incident. Each incident keeps its own ticks and notes.' },
+            { at: '#export-panel .section-heading', title: 'One ticket', text: 'It includes the timeline, plus searches for all the computers and accounts at once.' },
+        ] },
+        { id: 'incident', page: 'incident', steps: [
+            { at: '.query-panel textarea', title: 'Paste many alerts', text: 'A JSON or CSV export from your SIEM, or alerts pasted under each other. They are checked on this computer and never stored.', sample: ['/sample/incident', 'Fill in sample alerts'] },
+            { at: '.query-panel .upload-btn', title: 'Or upload the export', text: 'Up to 10 MB, as JSON or CSV.' },
+            { at: '.query-panel .btn-primary', title: 'Then press Find incidents', text: 'Alerts that share a computer, account or suspicious address are joined. The tour continues on the results.' },
+        ] },
         { id: 'email-results', page: 'email', when: '.triage-headline', steps: [
             { at: '.triage-headline', title: 'The answer first', text: 'The overall verdict for this email, with the number of red flags.' },
             { at: '.finding-list', title: 'Red flags', text: 'Each one says what looks wrong and why it matters, most serious first.' },
@@ -86,7 +99,7 @@
             { at: '#use-example', title: 'No email to hand?', text: 'This fills in a made-up phishing email. Then press Analyse.' },
             { at: '.query-panel textarea', title: 'Paste the full email', text: 'Include the headers, the technical lines at the top. They show who really sent it.', sample: ['/sample/email', 'Fill in a sample email'] },
             { at: '.query-panel details', title: 'Where are the headers?', text: 'Open this for steps in Outlook, Gmail and others.' },
-            { at: '.query-panel input[type="file"]', title: 'Or upload the file', text: 'An .eml file is easiest. Attachments are never opened, and nothing is stored.' },
+            { at: '.query-panel .upload-btn', title: 'Or upload the file', text: 'An .eml file is easiest. Attachments are never opened, and nothing is stored.' },
         ] },
         { id: 'decode-results', page: 'decode', when: 'main.workbench-card', steps: [
             { at: '.behaviour', title: 'What it does', text: 'Suspicious actions found in the commands, each with the evidence. Click the evidence to jump to it.' },

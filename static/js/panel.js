@@ -74,8 +74,8 @@ function closeInspector() {
 }
 
 // ---- Links ----
-// These only change what the current page shows: filters, page numbers, the recent lookups and the dashboard's own pages
-const IN_PLACE = '.kind-filter a, .tag-filter a, .page-link, .recent-table a, .page-back, a[href^="/dashboard"]';
+// These only change what the current page shows: filters, page numbers, the recent lookups, the list of incidents and the dashboard's own pages
+const IN_PLACE = '.kind-filter a, .tag-filter a, .page-link, .recent-table a, .page-back, #incidents a, a[href^="/dashboard"]';
 
 document.addEventListener('click', (e) => {
     const link = e.target.closest('a[href]');

@@ -248,15 +248,11 @@ def _verdict_words(report, risk):
         return "ESCALATE - MALICIOUS", "MALICIOUS", "HIGH", "BLOCK"
     if level == "SUSPICIOUS":
         return "INVESTIGATE - SUSPICIOUS", "SUSPICIOUS", "MODERATE", "MONITOR, and block if the investigation confirms it"
+    if risk["label"] in ("NO DETECTIONS", "WEAK EVIDENCE"):
+        return f"INVESTIGATE - {risk['label']}", risk["label"], "UNKNOWN" if risk["label"] == "NO DETECTIONS" else "LOW", "MONITOR"
     if level == "UNKNOWN":
         return "INVESTIGATE - NOT ENOUGH DATA", "NOT ENOUGH DATA", "UNKNOWN", "MONITOR"
-    if any(f["points"] <= -20 for f in risk["factors"]):
-        return "CLOSE - BENIGN", "BENIGN", "LOW (BENIGN)", "NO ACTION"
-    if any(f["points"] > 0 for f in risk["factors"]):
-        return "INVESTIGATE - WEAK EVIDENCE", "WEAK EVIDENCE", "LOW", "MONITOR"
-    if (report.get("vt") or {}).get("available") is False:   # the main source did not answer: too early to close
-        return "INVESTIGATE - NOT ENOUGH DATA", "NOT ENOUGH DATA", "UNKNOWN", "MONITOR"
-    return "CLOSE - NO THREAT FOUND", "NO THREAT FOUND", "LOW", "NO ACTION"
+    return "CLOSE - BENIGN", "BENIGN", "LOW (BENIGN)", "NO ACTION"   # CLEAN: a source vouches for it
 
 
 def _fixed_lines(report: dict) -> dict:
@@ -363,7 +359,7 @@ def _things_to_check(text: str, payload: dict, skeleton: str) -> list:
             out.append(f"The draft mentions {name}, but no source reported it.")
     risk = payload["risk_assessment"]
     sure = _SURE.search(text)
-    if sure and risk["level"] in ("MEDIUM RISK", "UNKNOWN"):
+    if sure and risk["level"] in ("MEDIUM RISK", "UNKNOWN", "NO DETECTIONS", "WEAK EVIDENCE", "INCOMPLETE"):
         out.append(f'The draft sounds too certain ("{sure.group(0)}"). The app says {risk["level"].lower()}, {risk["confidence"].lower()} confidence.')
     vt = payload["virustotal"]
     for a, b in re.findall(r"\b(\d{1,3})\s*(?:/|of|out of)\s*(\d{2,3})\b", text):

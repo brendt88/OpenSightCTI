@@ -1,0 +1,60 @@
+{
+  "id": "general",
+  "title": "General investigation",
+  "summary": "No specific playbook fits this alert. These steps work for any alert: find out what happened, then decide.",
+  "triggers": [],
+  "fallback": true,
+  "phases": [
+    {
+      "name": "Understand",
+      "steps": [
+        {
+          "id": "read",
+          "text": "Read what triggered the alert: which rule, on which computer, by which user, and at what time."
+        },
+        {
+          "id": "unknowns",
+          "text": "Enrich the unknown indicators: unknown is not the same as clean.",
+          "when": "has_unknowns"
+        },
+        {
+          "id": "timeline",
+          "text": "Look at what happened on {host} in the hour before and after {alert_time}.",
+          "query": "kql"
+        },
+        {
+          "id": "ask",
+          "text": "Ask {user} or the owner of {host} whether they know the activity."
+        }
+      ]
+    },
+    {
+      "name": "Decide",
+      "steps": [
+        {
+          "id": "decision",
+          "text": "Is it expected and approved? If yes: close it and record who confirmed it. If it looks like an attack: isolate {host} and choose the playbook that fits. If unsure: escalate rather than close.",
+          "decision": true
+        },
+        {
+          "id": "others",
+          "text": "Search for the same activity on other computers.",
+          "query": "kql"
+        }
+      ]
+    },
+    {
+      "name": "Close",
+      "steps": [
+        {
+          "id": "document",
+          "text": "Record what you checked and why you decided this."
+        },
+        {
+          "id": "close",
+          "text": "Set the analyst verdict and attach the ticket export to the case."
+        }
+      ]
+    }
+  ]
+}

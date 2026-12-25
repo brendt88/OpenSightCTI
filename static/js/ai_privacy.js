@@ -15,13 +15,13 @@ function aiPrivacy() {
     try { page = JSON.parse(document.getElementById('export-context').textContent || '{}').org_domains || []; } catch (e) { page = []; }
     const dismissed = new Set(saved.dismissed || []);
     const domains = [...new Set([...(saved.domains || []), ...page.filter((d) => !dismissed.has(d))])];
-    return { org_domains: domains, strict: !!saved.strict, page };
+    return { org_domains: domains, strict: saved.strictSet ? !!saved.strict : true, page };
 }
 
 function saveAiPrivacy(domains, strict) {
     const { page } = aiPrivacy();
     const list = [...new Set(domains.map((d) => d.trim().toLowerCase()).filter(Boolean))];
-    const saved = { domains: list, strict, dismissed: page.filter((d) => !list.includes(d)) };
+    const saved = { domains: list, strict, strictSet: true, dismissed: page.filter((d) => !list.includes(d)) };
     try { localStorage.setItem(AI_PRIV_KEY, JSON.stringify(saved)); } catch (e) { /* private mode */ }
 }
 
@@ -54,8 +54,8 @@ function renderAiPrivacy(box, onChange) {
     row.append(lab, strictLab, status);
     const note = Object.assign(document.createElement('p'), { className: 'ai-privacy-note' });
     note.textContent = 'Free Gemini API keys: Google may use what you send to improve its products, and people may review it. '
-        + 'Use sample data, or a paid key, for real cases. Masking is pattern-based: read the text below before sending '
-        + '(names of people are not detected automatically).';
+        + 'Use sample data, or a paid key, for real cases. Masking follows fixed rules and can miss a name or a password: '
+        + 'read the text below before you send it.';
     box.append(row, note);
     const changed = () => { saveAiPrivacy(input.value.split(/[\s,;]+/), strict.checked); if (onChange) onChange(); };
     input.addEventListener('change', changed);

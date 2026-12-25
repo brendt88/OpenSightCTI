@@ -451,6 +451,8 @@ def parse_time(value):
         t = datetime.fromisoformat(v)
     except ValueError:
         return None
+    if not 1990 <= t.year <= 2100:      # "0001-01-01" is how some products write "no time"
+        return None
     return (t if t.tzinfo else t.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
 
 
@@ -469,19 +471,25 @@ def alert_asset(text):
 def clean_asset(asset):
     """Validate the (analyst-editable) asset fields before they go into queries."""
     asset = asset if isinstance(asset, dict) else {}
-    out = {k: str(asset.get(k) or "").strip()[:120] for k in ("host", "user", "ip", "time")}
-    if out["host"] and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", out["host"]):
-        out["host"] = ""
-    if out["ip"]:
-        try:
-            out["ip"] = str(ipaddress.ip_address(out["ip"]))
-        except ValueError:
-            out["ip"] = ""
-    if not re.fullmatch(r"[\w.\\@$ '-]*", out["user"]):
-        out["user"] = ""   # quotes or line breaks could change what the hunting query does
-    t = parse_time(out["time"])
-    out["time"] = t.strftime("%Y-%m-%dT%H:%M:%SZ") if t else ""
+    out = {k: str(asset.get(k) or "").strip()[:6000] for k in ("host", "user", "ip", "time")}
+    # An incident has several, separated by commas. Quotes or line breaks could change what the hunting query does
+    out["host"] = ", ".join(h for h in split_names(out["host"]) if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,119}", h))
+    out["user"] = ", ".join(u for u in split_names(out["user"]) if re.fullmatch(r"[\w.\\@$ '-]{1,120}", u))
+    out["ip"] = ", ".join(str(ipaddress.ip_address(i)) for i in split_names(out["ip"]) if _is_ip(i))
+    times = [t.strftime("%Y-%m-%dT%H:%M:%SZ") for t in alert_span(out["time"])]
+    out["time"] = " to ".join(dict.fromkeys(times))
     return out
+
+
+def split_names(value):
+    """"WKS-044, FS01" -> both names, each once."""
+    return list(dict.fromkeys(v.strip() for v in re.split(r"[,;]", value or "") if v.strip()))[:60]
+
+
+def alert_span(value):
+    """"time" or "first to last" -> [first, last] in UTC, or [] when it is not a time."""
+    times = [t for t in (parse_time(v) for v in re.split(r"\s+to\s+", (value or "").strip(), maxsplit=1)) if t]
+    return [min(times), max(times)] if times else []
 
 
 def _account(user):
@@ -497,23 +505,33 @@ WINDOW_HOURS = 1
 
 
 def kql_asset(asset, lookback="7d"):
-    host, user, ip, when = asset["host"], _account(asset["user"]), asset["ip"], parse_time(asset["time"])
+    hosts, users, ips = ([_short_host(h) for h in split_names(asset["host"])], [_account(u) for u in split_names(asset["user"])], split_names(asset["ip"]))
+    host, user, ip, span_ = asset["host"], ", ".join(users), asset["ip"], alert_span(asset["time"])
     if not (host or user or ip):
         return []
     ago = LOOKBACKS.get(lookback, LOOKBACKS["7d"])[0]
-    if when:
+    when = span_[0] if span_ else None
+    if when and span_[1] > when:
+        tdef = f"let first = datetime({when.strftime('%Y-%m-%dT%H:%M:%SZ')});\nlet last = datetime({span_[1].strftime('%Y-%m-%dT%H:%M:%SZ')});\n"
+        window = f"Timestamp between ((first - {WINDOW_HOURS}h) .. (last + {WINDOW_HOURS}h))"
+        span = f"from {WINDOW_HOURS} hour before the first alert to {WINDOW_HOURS} hour after the last"
+    elif when:
         tdef = f"let t = datetime({when.strftime('%Y-%m-%dT%H:%M:%SZ')});\n"
         window = f"Timestamp between ((t - {WINDOW_HOURS}h) .. (t + {WINDOW_HOURS}h))"
         span = f"{WINDOW_HOURS} hour before and after the alert"
     else:
         tdef, window, span = "", "Timestamp > ago(1d)", "last 24 hours (no alert time given)"
     parts = ["\n// ===== Affected host and user (from the alert) ====="]
+    if len(hosts) > 1:
+        host_line = f'| where tostring(split(DeviceName, ".")[0]) in~ ({_kql(hosts)})'
+    elif host:
+        host_line = f"| where DeviceName =~ {_kql(hosts)} or DeviceName startswith {_kql([hosts[0] + '.'])}"
     if host:
         parts.append(f"""
-// What {_short_host(host)} did around the alert (programs, files, DLLs, network, registry, logons): {span}
+// What {', '.join(hosts)} did around the alert (programs, files, DLLs, network, registry, logons): {span}
 {tdef}union DeviceProcessEvents, DeviceNetworkEvents, DeviceFileEvents, DeviceRegistryEvents, DeviceImageLoadEvents, DeviceLogonEvents
 | where {window}
-| where DeviceName =~ {_kql([_short_host(host)])} or DeviceName startswith {_kql([_short_host(host) + "."])}
+{host_line}
 | extend Account = coalesce(AccountName, InitiatingProcessAccountName)
 | project Timestamp, ActionType, FileName, ProcessCommandLine, RemoteIP, RemoteUrl, FolderPath, RegistryKey, RegistryValueName,
           RegistryValueData, LogonType, InitiatingProcessFileName, InitiatingProcessCommandLine, Account
@@ -523,7 +541,7 @@ def kql_asset(asset, lookback="7d"):
 // Where else {user} logged on (spot lateral movement or a stolen account)
 DeviceLogonEvents
 | where Timestamp > ago({ago})
-| where AccountName =~ {_kql([user])}
+| where AccountName {'=~ ' + _kql(users) if len(users) == 1 else 'in~ (' + _kql(users) + ')'}
 | summarize Logons = count(), FirstSeen = min(Timestamp), LastSeen = max(Timestamp), LogonTypes = make_set(LogonType, 5),
             FromIPs = make_set(RemoteIP, 10) by DeviceName, ActionType
 | order by LastSeen desc""")
@@ -532,28 +550,40 @@ DeviceLogonEvents
 // Sentinel: firewall view of {ip} around the alert: {span}
 {tdef.replace("Timestamp", "TimeGenerated")}CommonSecurityLog
 | where {window.replace("Timestamp", "TimeGenerated")}
-| where SourceIP == {_kql([ip])} or DestinationIP == {_kql([ip])}
+| where {f'SourceIP == {_kql(ips)} or DestinationIP == {_kql(ips)}' if len(ips) == 1 else f'SourceIP in ({_kql(ips)}) or DestinationIP in ({_kql(ips)})'}
 | summarize Events = count(), Ports = make_set(DestinationPort, 10), Actions = make_set(DeviceAction, 5) by SourceIP, DestinationIP, DeviceVendor
 | order by Events desc""")
     return parts
 
 
+BACKSLASHES = "\\" * 2
+
+
+def _spl_value(v):
+    return f'"{v}"'
+
+
 def spl_asset(asset, lookback="7d"):
-    host, user, ip, when = asset["host"], _account(asset["user"]), asset["ip"], parse_time(asset["time"])
+    hosts, users, ips = ([_short_host(h) for h in split_names(asset["host"])], [_account(u) for u in split_names(asset["user"])], split_names(asset["ip"]))
+    host, user, ip, span_ = asset["host"], ", ".join(users), asset["ip"], alert_span(asset["time"])
     if not (host or user or ip):
         return []
     earliest = LOOKBACKS.get(lookback, LOOKBACKS["7d"])[1]
-    if when:
-        e, l = int(when.timestamp()) - WINDOW_HOURS * 3600, int(when.timestamp()) + WINDOW_HOURS * 3600
+    if span_:
+        first, last = span_
+        e, l = int(first.timestamp()) - WINDOW_HOURS * 3600, int(last.timestamp()) + WINDOW_HOURS * 3600
         window = f"earliest={e} latest={l}"
-        span = f"{WINDOW_HOURS} hour before and after {when.strftime('%Y-%m-%d %H:%M UTC')} (epoch times)"
+        when = first.strftime("%Y-%m-%d %H:%M UTC")
+        span = (f"{WINDOW_HOURS} hour before and after {when}" if first == last else
+                f"from {WINDOW_HOURS} hour before {when} to {WINDOW_HOURS} hour after {last.strftime('%Y-%m-%d %H:%M UTC')}") + " (epoch times)"
     else:
         window, span = "earliest=-24h", "last 24 hours (no alert time given)"
     parts = ["\n``` ===== Affected host and user (from the alert) ===== ```"]
     if host or ip:
-        h = _short_host(host)
-        conds = [f'{f} IN ("{h}", "{h}.*")' for f in ("host", "dest", "src", "dvc", "ComputerName")] if host else []
-        conds += [f'{f}="{ip}"' for f in ("src_ip", "src", "dest_ip", "dest")] if ip else []
+        h = ", ".join(hosts)
+        names = ", ".join(f'"{x}", "{x}.*"' for x in hosts)
+        conds = [f'{f} IN ({names})' for f in ("host", "dest", "src", "dvc", "ComputerName")] if host else []
+        conds += [f'{f}="{ip}"' if len(ips) == 1 else f'{f} IN ({", ".join(_spl_value(i) for i in ips)})' for f in ("src_ip", "src", "dest_ip", "dest")] if ip else []
         parts.append(f"""
 index=* {window} ({" OR ".join(conds)})
 ``` Everything logged about {h or ip} around the alert: {span} ```
@@ -562,7 +592,7 @@ index=* {window} ({" OR ".join(conds)})
 | sort 0 _time""")
     if user:
         parts.append(f"""
-index=* earliest={earliest} (user="{user}" OR user="*\\\\{user}" OR user="{user}@*") (tag=authentication OR EventCode=4624 OR EventCode=4625)
+index=* earliest={earliest} ({" OR ".join(f'user="{u}" OR user="*{BACKSLASHES}{u}" OR user="{u}@*"' for u in users)}) (tag=authentication OR EventCode=4624 OR EventCode=4625)
 ``` Where else {user} logged on (CIM Authentication fields) ```
 {SPL_DEST}
 | stats count min(_time) as first_seen max(_time) as last_seen values(action) as action values(src) as src by dest
@@ -606,8 +636,13 @@ def _actions(ctx, sel):
                         + "; reset credentials for anyone who entered them.")
         else:
             acts.append("Ask the recipients whether anyone replied or acted on it, for example by sending money or details.")
-    if sel["ips"] or sel["domains"]:
-        acts.append(f"Block at the firewall / proxy / DNS: {len(sel['ips'])} IP(s), {len(sel['domains'])} domain(s) (lists in the export).")
+    from . import blocking
+    block = blocking.split(sel)
+    if block["ips"] or block["domains"]:
+        some = [defang(v, "ip") for v in block["ips"]] + [defang(v, "domain") for v in block["domains"]]
+        acts.append(f"Block at the firewall / proxy / DNS: {', '.join(some[:6])}{f' and {len(some) - 6} more' if len(some) > 6 else ''}.")
+    if block["shared"]:
+        acts.append(blocking.advice(block["shared"]))
     if any(sel["hashes"].values()):
         acts.append("Search EDR for the file hash(es) on all devices and quarantine any copies.")
     if "T1204.002" in techniques:
@@ -637,7 +672,7 @@ def _actions(ctx, sel):
 def ticket(ctx):
     rows = _clean_rows(ctx.get("rows"))
     sel = select(rows, ctx.get("include_unknown"), ctx.get("level"))
-    kind = "Email analysis" if ctx.get("kind") == "email" else "Alert triage"
+    kind = {"email": "Email analysis", "incident": "Incident"}.get(ctx.get("kind"), "Alert triage")
     level = ctx.get("level") or "UNKNOWN"
     email = ctx.get("email") or {}
     title = ctx.get("title") or (email.get("subject") if kind == "Email analysis" else "") or "Untitled alert"
@@ -659,6 +694,10 @@ def ticket(ctx):
     if ctx.get("findings"):
         lines += ["", "RED FLAGS"]
         lines += [f"  [{f.get('severity', '').upper()}] {f.get('title')}: {f.get('detail')}" for f in ctx["findings"][:15]]
+    if ctx.get("timeline"):
+        lines += ["", "TIMELINE (UTC)"] + [f"  {x}" for x in ctx["timeline"]]
+    if ctx.get("reported"):
+        lines += ["", "WHAT THE ALERT REPORTS" if kind != "Incident" else "WHAT THE ALERTS REPORT"] + [f"  {x}" for x in ctx["reported"]]
     if ctx.get("behaviours"):
         lines += ["", "ATTACKER BEHAVIOUR (MITRE ATT&CK)"]
         lines += [f"  {b.get('technique')}  {b.get('label')}" for b in ctx["behaviours"]]

@@ -1,0 +1,10 @@
+{# The attack an alert says it saw (cti/alertread.py), for Alert Triage and Incident View #}
+<section class="card-section" id="alert-reports">
+    <div class="table-toolbar"><h2 class="section-heading" style="margin: 0;">{{ 'What the alerts report' if active_page == 'incident' else 'What the alert reports' }}</h2></div>
+    <div class="table-wrap"><table class="compact">
+        <thead><tr><th>Attack</th><th>ATT&amp;CK</th><th>Words in the alert</th></tr></thead>
+        <tbody>{% for r in t.reports %}
+            <tr><td>{{ r.label }}</td><td><a class="related-link" target="_blank" rel="noopener noreferrer" href="https://attack.mitre.org/{{ 'tactics' if r.technique.startswith('TA') else 'techniques' }}/{{ r.technique | replace('.', '/') }}/" title="{{ r.name }}">{{ r.technique }} ↗</a></td><td class="text-muted">{{ r.words }}</td></tr>
+        {% endfor %}</tbody>
+    </table></div>
+</section>

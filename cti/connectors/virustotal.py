@@ -56,7 +56,10 @@ def query_virustotal(ioc_type: str, ioc_value: str):
         )
 
         verdict = "MALICIOUS" if malicious >= 3 else ("SUSPICIOUS" if (malicious > 0 or suspicious > 0) else "CLEAN")
-        serving_ip = attrs.get("last_serving_ip_address")
+        # For a domain: the address VirusTotal saw in DNS. The app does not ask DNS itself, because the owner of the
+        # domain could see that question.
+        serving_ip = attrs.get("last_serving_ip_address") or next(
+            (r["value"] for r in attrs.get("last_dns_records") or [] if r.get("type") == "A" and _is_public_ip(r.get("value"))), None)
 
         if ioc_type == "hash":
             context_label = f"{attrs.get('meaningful_name', 'Unknown file')} ({attrs.get('type_description', 'File')})"
@@ -112,7 +115,7 @@ class VirusTotalConnector(Connector):
     def lookup(self, ioc_type, value):
         data, err = query_virustotal(ioc_type, value)
         if err:
-            return {"available": False, "error": err}
+            return {"available": False, "error": err, "not_found": err.startswith("Indicator not found")}
         data["available"] = True
         return data
 

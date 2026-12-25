@@ -16,9 +16,10 @@ from dataclasses import dataclass, field, asdict
 from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
+import idna
 import requests
 
-from . import net
+from . import net, redirects
 from .db import connect
 from .feeds import match_many
 
@@ -82,6 +83,8 @@ _REFANG_RULES = [
     (re.compile(r"\[://\]|\(://\)"), "://"),
     (re.compile(r"\[:\]|\(:\)|\{:\}"), ":"),
     (re.compile(r"\[\.\]|\(\.\)|\{\.\}|\[dot\]|\(dot\)|\{dot\}|\\\.", re.I), "."),
+    # One bracket got lost: "45.155.205[.233", "evil[.com", "evil.]com"
+    (re.compile(r"(?<=[a-z0-9])(?:\[\.(?=[a-z0-9])|\.\](?=[a-z0-9]))", re.I), "."),
     (re.compile(r"\[@\]|\(@\)|\[at\]|\(at\)|\{at\}", re.I), "@"),
     (re.compile(r"\[/\]"), "/"),
 ]
@@ -92,11 +95,19 @@ URL_RE = re.compile(r"\b(?:https?|ftp)://[^\s<>\"'`{}|\\^\[\]]+", re.I)
 EMAIL_RE = re.compile(r"\b[a-z0-9._%+-]{1,64}@(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]{1,62}\b", re.I)
 TELEGRAM_RE = re.compile(r"\b(?:https?://)?(?:t|telegram)\.me/(?:s/)?(\+[\w-]{8,}|joinchat/[\w-]+|[A-Za-z][A-Za-z0-9_]{4,31})\b", re.I)
 HASH_RE = re.compile(r"(?<![0-9a-z])(?:[0-9a-f]{64}|[0-9a-f]{40}|[0-9a-f]{32})(?![0-9a-z])", re.I)
-CVE_RE = re.compile(r"\bCVE-[0-9]{4}-[0-9]{4,7}\b", re.I)
+# Also "CVE 2023 4966", "CVE_2023_4966", "cve20234966" and dashes that a word processor made longer
+_DASH = "-_\u2010-\u2015\u2212"
+_GAP = rf"[ \t\u00a0]{{0,2}}[{_DASH}][ \t\u00a0]{{0,2}}"
+CVE_RE = re.compile(rf"(?<![a-z0-9])CVE(?:s?(?:{_GAP}|:?[ \t\u00a0]{{1,2}})((?:19|20)[0-9]{{2}}){_GAP}([0-9]{{4,7}})"
+                    rf"|s?:?[ \t\u00a0]{{1,2}}((?:19|20)[0-9]{{2}})[ \t\u00a0]{{1,2}}([0-9]{{4,7}})(?![ \t]+(?:new |more |unpatched |vulnerable )?(?:hosts|systems|devices|servers|entries|cves|vulnerabilities|users|times))"
+                    rf"|((?:19|20)[0-9]{{2}})([0-9]{{4,7}}))(?![0-9])", re.I)
 ATTACK_RE = re.compile(r"\b(?:T1[0-9]{3}(?:[./][0-9]{3})?|TA00[0-9]{2})\b")   # T1059.001, or /T1059/001/ in a link
 IPV4_RE = re.compile(r"(?<![\w.])(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])(?!\w|\.[0-9])")  # not inside identifiers: App_1.0.7.0_x64
 IPV6_RE = re.compile(r"(?<![\w:.])(?=[0-9a-f:]*:[0-9a-f:]*:)[0-9a-f:]{2,39}(?![\w:])", re.I)
 DOMAIN_RE = re.compile(r"(?<![\w@.-])((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,62})(?![\w-]|\.[a-z0-9])", re.I)
+# Letters of other alphabets that are used to imitate a brand: Latin with accents, Greek, Cyrillic
+_LETTER = r"a-z0-9\u00df-\u024f\u0370-\u03ff\u0400-\u052f"
+IDN_RE = re.compile(rf"(?<![\w@.-])((?:[{_LETTER}](?:[{_LETTER}-]{{0,61}}[{_LETTER}])?\.)+[{_LETTER}][{_LETTER}-]{{1,62}})(?![\w-]|\.\w)", re.I)
 # Four numbers that are not an address: "build `1.0.2.3`", "Suite 4.5.6.7", "12.5.8.1 ms". Whole words only,
 # because "C2 server 45.9.148.10" ends in "ver" too. A defanged address is never taken for a version.
 VERSION = "looks like a version number"
@@ -121,6 +132,7 @@ FIELD_ANYWHERE_RE = re.compile(r"(?:host|user|process|file|agent|container|event
 # These first words are common in real addresses too, so only when used as a field: "mail.to: x", "cloud.account.id=x"
 FIELD_AS_KEY_RE = re.compile(r"(?:mail|email|cloud|server|dns|url|service|network|message|http|device)" + _FIELD_PARTS)
 KEY_END_RE = re.compile(r"[\"'`]?[ \t]{0,3}(?::(?!\d)|=)")
+PASSED_ON = "only passes the visitor on: the address behind it is listed instead"
 HIDDEN_BY_GUESS = {VERSION, FIELD}   # reasons that read the wording around a value, so they can be wrong
 # 32 hex digits that are not the hash of a file
 NOT_FILE_HASH_RE = re.compile(r"(?P<imp>\bimp[ _-]?hash)[\"']?\s{0,3}[:=]?\s{0,3}[\"']?\Z|"
@@ -209,6 +221,20 @@ def valid_tld(tld: str) -> bool:
 
 
 # --- Helpers ---
+def cve_id(m) -> str:
+    """A match of CVE_RE in the usual spelling."""
+    year, number = [g for g in m.groups() if g]
+    return f"CVE-{year}-{number}"
+
+
+def ascii_domain(domain: str) -> str:
+    """The form that DNS and the lookup sites use: "xn--ypal-uye.com". "" when it cannot be a domain name."""
+    try:
+        return idna.encode(domain, uts46=True).decode("ascii").lower()
+    except (idna.IDNAError, UnicodeError):
+        return ""
+
+
 def registrable_domain(domain: str) -> str:
     """Approximate eTLD+1 (good enough for allow-listing without the full public suffix list)."""
     labels = domain.lower().rstrip(".").split(".")
@@ -219,6 +245,8 @@ def registrable_domain(domain: str) -> str:
 
 def _is_reference_domain(domain: str, extra=()) -> bool:
     d = domain.lower()
+    if d == "api.telegram.org":   # not a citation: malware sends stolen data to bots there
+        return False
     labels = d.split(".")[-4:]   # no reference domain has more than 3 parts
     return any(".".join(labels[i:]) in REFERENCE_DOMAINS for i in range(len(labels))) \
         or any(d == r or d.endswith("." + r) for r in extra)
@@ -319,6 +347,23 @@ class _Extractor:
             return "reference / vendor domain"
         return None
 
+    def behind_redirect(self, url: str, start: int, end: int):
+        """The real address inside google.com/url?q=... The same rules as for any other link."""
+        try:
+            host = (urlparse(url).hostname or "").lower()
+        except ValueError:
+            return
+        if not host.isascii():
+            new = ascii_domain(host)
+            url, host = re.sub(re.escape(host), new, url, count=1, flags=re.I) if new else url, new
+        if not host:
+            return
+        try:
+            problem = None if ipaddress.ip_address(host).is_global else "private / reserved address"
+        except ValueError:
+            problem = self.domain_problem(host, start, end, in_url=True)
+        self.add("url", url, start, end, host=host, suppressed=problem)
+
     def _is_version(self, value: str, start: int, end: int) -> bool:
         before = self.text[max(0, start - 24):start]
         if VERSION_BEFORE_RE.search(before) or VERSION_AFTER_RE.match(self.text, end):
@@ -350,6 +395,12 @@ class _Extractor:
                 continue
             if not host:
                 continue
+            if not host.isascii() and ascii_domain(host):
+                raw = re.sub(re.escape(host), ascii_domain(host), raw, count=1, flags=re.I)
+                host = ascii_domain(host)
+            inner = redirects.target(raw)
+            if inner:
+                self.behind_redirect(inner, start, end)
             problem = None
             try:
                 ip = ipaddress.ip_address(host)
@@ -359,7 +410,7 @@ class _Extractor:
                 problem = self.domain_problem(host, start, end, in_url=True)
             if host in ("t.me", "telegram.me", "www.t.me", "telegram.dog"):
                 problem = "Telegram link (listed under Telegram references)"
-            self.add("url", raw, start, end, host=host, suppressed=problem)
+            self.add("url", raw, start, end, host=host, suppressed=PASSED_ON if inner else problem)
 
         for m in EMAIL_RE.finditer(t):
             if self._overlaps(m.start(), m.end()):
@@ -392,7 +443,8 @@ class _Extractor:
             self.add("hash", value, m.start(), m.end(), subtype=HASH_LABEL[len(value)], suppressed=problem)
 
         for m in CVE_RE.finditer(t):
-            self.add("cve", m.group(0).upper(), m.start(), m.end())
+            if not m.group(5) or not self._overlaps(m.start(), m.end()):      # "cve20234966" not in a link: too easy to mistake
+                self.add("cve", cve_id(m), m.start(), m.end())
 
         for m in ATTACK_RE.finditer(t):
             self.add("attack", m.group(0).replace("/", "."), m.start(), m.end())
@@ -422,6 +474,13 @@ class _Extractor:
                 continue
             self.add("ip", str(ip), m.start(), m.end(), subtype="ipv6",
                      suppressed=None if ip.is_global else "private / reserved address")
+
+        for m in IDN_RE.finditer(t):
+            if m.group(1).isascii() or self._overlaps(m.start(), m.end()):
+                continue
+            value = ascii_domain(m.group(1))
+            if value and valid_tld(value.rsplit(".", 1)[-1]):
+                self.add("domain", value, m.start(), m.end(), suppressed=self.domain_problem(value, m.start(), m.end()))
 
         for m in DOMAIN_RE.finditer(t):
             if self._overlaps(m.start(), m.end()):

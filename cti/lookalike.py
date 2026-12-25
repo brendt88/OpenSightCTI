@@ -5,6 +5,9 @@ login-msoffice365-verify.com, paypa1.com. The same check runs against the analys
 (acme.com -> acme-payroll.com, acrne.com).
 """
 import re
+import unicodedata
+
+import idna
 
 from .extract import registrable_domain
 
@@ -52,6 +55,44 @@ def skeleton(text: str) -> str:
     return s
 
 
+# Letters of other alphabets that look the same as a Latin one
+_CONFUSABLE = str.maketrans("\u0430\u0435\u043e\u0440\u0441\u0445\u0443\u0456\u0458\u0455\u04bb\u0501\u051b\u051d\u04cf\u043a\u043c\u0442\u043d\u0432\u0437\u0433\u0457\u0451\u0261"
+                            "\u03b1\u03bf\u03c1\u03b5\u03b9\u03bd\u03ba\u03c4\u03c5\u03c7\u03b7\u03c9\u0131\u0142",
+                            "aeopcxyijshdqwlkmthbzrieg" "aopeivktuxnwil")
+_ENGLISH = re.compile(r"[a-z0-9.-]+")
+
+
+def shown(domain: str) -> str:
+    """"xn--..." with the letters that a person sees."""
+    try:
+        return idna.decode(domain) if "xn--" in domain else domain
+    except (idna.IDNAError, UnicodeError):
+        return domain
+
+
+def _other_alphabet(domain):
+    """(brand, why) for a name such as "p\u0430ypal.com", written with a Cyrillic "a"."""
+    seen = shown(domain)
+    if seen.isascii():
+        return None
+    plain = "".join(c for c in unicodedata.normalize("NFKD", seen.translate(_CONFUSABLE)) if not unicodedata.combining(c))
+    why = f"is written '{seen}': letters of another alphabet that read as '{plain}'"
+    if not _ENGLISH.fullmatch(plain):
+        return None
+    reg = _reg(plain)
+    for brand, (_, official) in BRANDS.items():
+        if reg in official:
+            return brand, why
+    like = lookalike(plain)
+    if like:
+        return like[0], why
+    mixed = any(re.search(r"[a-z]", label) and re.search(r"[\u0370-\u052f]", label) for label in seen.split("."))
+    if mixed:
+        return plain, why
+    from .noise import domain_context       # not above: noise needs extract, which is still loading then
+    return (reg, why) if domain_context(reg)["popular"] and re.search(r"[\u0370-\u052f]", seen) else None
+
+
 def _own_lookalike(domain, own_domains):
     """(org, why) when a domain imitates one of the analyst's own domains."""
     reg = _reg(domain)
@@ -97,6 +138,11 @@ def lookalike(domain: str, own_domains=()):
     reg = _reg(domain)
     if not reg or reg in FREE_MAIL:
         return None
+    if "xn--" in domain:
+        own = _own_lookalike("".join(c for c in shown(domain).translate(_CONFUSABLE)), own_domains) or \
+            next(((o, f"is written '{shown(domain)}', with letters of another alphabet, to read as your domain {o}")
+                  for o in own_domains or () if _reg(shown(domain).translate(_CONFUSABLE)) == _reg(o.strip().lower())), None)
+        return own or _other_alphabet(domain)
     own = _own_lookalike(domain, own_domains)
     if own:
         return own

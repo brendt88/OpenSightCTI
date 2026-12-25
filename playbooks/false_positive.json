@@ -12,12 +12,8 @@
       "score": 30
     },
     {
-      "if": "nothing_bad",
+      "if": "harmless",
       "score": 3
-    },
-    {
-      "if": "clean",
-      "score": 2
     }
   ],
   "phases": [

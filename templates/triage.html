@@ -8,13 +8,13 @@
             {# Once there is a result, the pasted text folds away so the verdict comes first #}
             {% set lines = text.strip().splitlines() | length %}
             {% if t and kind != 'none' %}<details class="pasted"><summary>Pasted alert <span>{{ lines }} line{{ '' if lines == 1 else 's' }}. Open to edit it and check again</span></summary>{% endif %}
+            {% if not t %}<div class="input-tools"><button type="button" class="btn-secondary" id="triage-sample">Use an example</button></div>{% endif %}
             <textarea name="text" class="extract-textarea" style="min-height: 170px;" spellcheck="false" required
                       placeholder="Paste anything: a SIEM or EDR alert, log lines, a firewall/proxy export, email headers and body, a ticket…">{{ text }}</textarea>
             <div class="form-row" style="margin-top: 10px; align-items: center;">
                 <input type="text" name="ignore_domains" value="{{ ignore_domains }}" style="max-width: 460px;"
                        placeholder="Your own domains to ignore, e.g. acme.com (optional)" aria-label="Domains to ignore">
                 <button type="submit" class="btn-primary">Triage</button>
-                {% if not t %}<button type="button" class="btn-secondary" id="triage-sample">Use an example</button>{% endif %}
             </div>
             {% if t and kind != 'none' %}</details>{% endif %}
         </form>
@@ -30,7 +30,7 @@
         </section>
     {% elif t %}
         {% set lvl = t.headline[0] %}
-        <section class="triage-headline verdict-header verdict-{{ lvl }}" aria-live="polite" data-behaviour="{{ t.behaviour_text }}">
+        <section class="triage-headline verdict-header verdict-{{ lvl }}" aria-live="polite" data-behaviour="{{ t.behaviour_text }}"{% if t.base %} data-base-level="{{ t.base[0] }}" data-base-text="{{ t.base[1] }}"{% endif %}>
             <div class="verdict-score word {{ lvl }}">
                 <span class="verdict-label" id="headline-level">{{ lvl }}</span>
             </div>
@@ -54,9 +54,14 @@
             </div>
         </section>
 
+        {% if several > 1 %}<div class="notice-banner several-alerts">This looks like {{ "{:,}".format(several) }} alerts or log lines. Here they are checked as one.
+            <button type="submit" form="triage-form" formaction="/soc/incident" class="btn-secondary">Open in Incident View</button></div>{% endif %}
         {% if t.errors %}<div class="notice-banner">{{ t.errors | join(' · ') }}</div>{% endif %}
 
         <main class="workbench-card">
+            {% if t.reports %}
+                {% include "_alert_reports.html" %}
+            {% endif %}
             {% include "_triage_indicators.html" %}
 
             {% if t.decoded.layers or t.decoded.behaviours %}
@@ -68,26 +73,7 @@
             {% include "_known_sites.html" %}
 
             {% if t.cves %}
-                <section class="card-section">
-                    <h2 class="section-heading">Vulnerabilities mentioned</h2>
-                    <div class="table-wrap">
-                        <table>
-                            <thead><tr><th>Priority</th><th>CVE</th><th>Exploited (CISA KEV)</th><th title="Chance of being attacked in the next 30 days">EPSS</th><th>Public exploit</th></tr></thead>
-                            <tbody>
-                                {% for c in t.cves %}
-                                <tr>
-                                    <td><span class="pill as-written {{ c.level }}">{{ c.priority }}</span></td>
-                                    <td style="white-space: nowrap;"><a class="related-link sync-value-mono" href="/cve/{{ c.cve }}" data-inspect="CVE intelligence">{{ c.cve }}</a></td>
-                                    <td>{% if c.kev %}<span class="kev-badge {{ 'ransom' if c.kev.ransomware }}">{{ 'Yes, ransomware' if c.kev.ransomware else 'Yes' }}</span>
-                                        <div class="text-muted collector-desc">added {{ c.kev.date_added }}</div>{% else %}<span class="text-muted">Not listed</span>{% endif %}</td>
-                                    <td class="sync-value-mono {{ 'text-warn' if c.epss is not none and c.epss >= 0.1 }}">{% if c.epss is not none %}{{ '%.1f' | format(c.epss * 100) }}%{% else %}<span class="text-muted">—</span>{% endif %}</td>
-                                    <td>{{ c.maturity[0] | upper }}{{ c.maturity[1:] }}</td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </section>
+                {% include "_alert_cves.html" %}
             {% endif %}
             {% if kind == 'alert' %}
                 {% include "_playbook_panel.html" %}

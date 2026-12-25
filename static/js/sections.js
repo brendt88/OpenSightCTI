@@ -92,6 +92,10 @@
             }
             const spacer = Object.assign(document.createElement('span'), { className: 'section-nav-spacer' });
             nav.append(spacer, all);
+            // The bar can take more than one row: a section you jump to must stop below it
+            const measure = () => main.style.setProperty('--jump-h', nav.offsetHeight + 'px');
+            window.addEventListener('resize', measure);
+            requestAnimationFrame(measure);
             const summary = place === 'after-header' && main.querySelector(':scope > .workbench-header');
             if (summary) summary.after(nav);
             else main.prepend(nav);

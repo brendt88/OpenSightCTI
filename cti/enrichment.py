@@ -9,13 +9,14 @@ import ipaddress
 from urllib.parse import urlparse
 from concurrent.futures import ThreadPoolExecutor
 
-from . import connectivity, rdap
+from . import connectivity, linkprivacy, rdap
 from .connectors import get_connector, extra_connectors
 from .connectors.otx import named_actors
 from .correlation import correlate_intelligence
-from .db import connect, get_cached_report, save_cached_report, record_intel, observable_count
-from .indicators import classify_and_validate_ioc, resolve_hostname_to_ip
+from .db import connect, save_cached_report, record_intel, observable_count
+from .indicators import classify_and_validate_ioc, is_public_ip
 from .models import Relationship
+from .scoring import coverage
 from .vulns import enrich_cves
 
 VT = get_connector("virustotal")
@@ -23,13 +24,17 @@ OTX = get_connector("otx")
 SHODAN = get_connector("shodan")
 
 
-def saved_report(ioc_type: str, clean_ioc: str):
+def saved_report(ioc_type: str, clean_ioc: str, exact: bool = False):
     """The cached lookup, or None. Never goes online. An old one (offline mode only) gets today's local
     blocklist result, because that part can still be checked."""
-    report = get_cached_report(f"{ioc_type}:{clean_ioc}")
+    report = linkprivacy.saved(ioc_type, clean_ioc, exact)
     if report:
+        clean_ioc = report["ioc_value"]
         report.setdefault("ai_briefs", {})
         report.setdefault("sources", {})
+        for s in report.get("source_status") or []:
+            if s.get("state") == "error" and "not found in" in (s.get("detail") or ""):
+                s["state"] = "no_data"   # saved before "never seen" counted as an answer
         otx = report.get("otx") or {}
         otx["adversaries"] = named_actors(otx.get("adversaries"))
         if report.get("vt") and otx:   # same facts, today's wording
@@ -41,10 +46,19 @@ def saved_report(ioc_type: str, clean_ioc: str):
     return report
 
 
-def fetch_report(ioc_type: str, clean_ioc: str):
-    """Return (report, error, made_live_vt_call). Uses cache first; otherwise does live lookups."""
+def fetch_report(ioc_type: str, clean_ioc: str, exact: bool = False):
+    """Return (report, error, made_live_vt_call). Uses cache first; otherwise does live lookups.
+    Personal parts of a link are left out first, unless the analyst asked for the exact link."""
+    value, left_out = (clean_ioc, []) if exact else linkprivacy.for_lookup(ioc_type, clean_ioc)
+    report, error, live = _fetch(ioc_type, value)
+    if report:
+        report["left_out"] = left_out
+    return report, error, live
+
+
+def _fetch(ioc_type: str, clean_ioc: str):
     cache_key = f"{ioc_type}:{clean_ioc}"
-    cached = saved_report(ioc_type, clean_ioc)
+    cached = saved_report(ioc_type, clean_ioc, exact=True)     # already without personal parts
     if cached:
         if rdap.complete(ioc_type, clean_ioc, cached):   # saved before the owner could be found
             save_cached_report(cache_key, cached, log_vt_usage=False)
@@ -82,16 +96,16 @@ def fetch_report(ioc_type: str, clean_ioc: str):
         others_ok = otx_data.get("available") or any(r.get("available") for r in extra_results.values())
         if not others_ok:
             return None, f"No intelligence source could answer. VirusTotal: {vt_data.get('error', 'unavailable')}", made_vt_call
-        vt_data = _vt_placeholder(vt_data.get("error", "VirusTotal unavailable."))
+        vt_data = {**_vt_placeholder(vt_data.get("error", "VirusTotal unavailable.")), "not_found": bool(vt_data.get("not_found"))}
 
     if ioc_type in ("domain", "url"):
         target_ip = vt_data.get("serving_ip")
-        parsed_host = clean_ioc if ioc_type == "domain" else urlparse(clean_ioc).hostname
-        if not target_ip and parsed_host:
-            target_ip = resolve_hostname_to_ip(parsed_host)
+        if not target_ip and ioc_type == "url" and is_public_ip(urlparse(clean_ioc).hostname):
+            target_ip = urlparse(clean_ioc).hostname
+        # No DNS lookup from this computer: attackers run the DNS server of their domain and see who asks
         shodan_data = (
             SHODAN.lookup("ip", target_ip) if target_ip
-            else {"available": False, "reason": "Could not resolve a public IPv4 address for Shodan."}
+            else {"available": False, "reason": "VirusTotal knows no server address for it, and the app does not ask the site's own DNS"}
         )
 
     if shodan_data.get("available") and shodan_data.get("vulns"):
@@ -153,6 +167,7 @@ def fetch_report(ioc_type: str, clean_ioc: str):
         # No live source answered (connection down): show the local result, but don't keep it for 24 h
         report["offline"] = True
         return report, None, made_vt_call
+    report["partial"] = coverage(report)["partial"]
     save_cached_report(cache_key, report, log_vt_usage=made_vt_call)
     record_report_intel(ioc_type, clean_ioc, report)
     return report, None, made_vt_call
@@ -203,6 +218,8 @@ def _status_entry(connector, result):
         entry.update(state="na", detail=(result or {}).get("reason") or "Not applicable to this indicator type")
     elif result.get("offline"):
         entry.update(state="offline", detail="Not asked: offline mode is on")
+    elif result.get("not_found"):
+        entry.update(state="no_data", detail=result.get("error") or "No records for this indicator")
     elif not result.get("available"):
         detail = result.get("error") or result.get("reason") or "Unavailable"
         entry.update(state="limited" if "rate limit" in detail.lower() or "cap" in detail.lower() else "error",
